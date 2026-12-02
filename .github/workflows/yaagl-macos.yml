@@ -37,7 +37,7 @@ jobs:
           sw_vers
           Platforms/YAAGL/build-payload.sh "$RUNNER_TEMP/BetterGI for YAAGL"
           Platforms/YAAGL/build-host.sh "$RUNNER_TEMP/BetterGI for YAAGL"
-          lipo -verify_arch arm64 "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI for YAAGL.app/Contents/MacOS/BetterGIHost"
+          lipo "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI for YAAGL.app/Contents/MacOS/BetterGIHost" -verify_arch arm64
           cp Platforms/YAAGL/README.md "$RUNNER_TEMP/BetterGI for YAAGL/README.md"
           ditto -c -k --keepParent "$RUNNER_TEMP/BetterGI for YAAGL" "$RUNNER_TEMP/BetterGI-YAAGL-arm64.zip"
       - uses: actions/upload-artifact@v4
@@ -45,7 +45,14 @@ jobs:
           name: BetterGI-YAAGL-arm64-${{ matrix.runner }}
           path: ${{ runner.temp }}/BetterGI-YAAGL-arm64.zip
           compression-level: 0
+      - name: Verify native BGRA crop, stride and transport
+        run: |
+          if [[ "$(uname -m)" != arm64 ]]; then
+            HOST_ARCH=x86_64 Platforms/YAAGL/build-host.sh "$RUNNER_TEMP/BetterGI for YAAGL"
+          fi
+          "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI for YAAGL.app/Contents/MacOS/BetterGIHost" --test-pixels
       - name: Install YAAGL's pinned Wine runtime
+        id: wine
         run: |
           root="$RUNNER_TEMP/yaagl-test"
           mkdir -p "$root/wineprefix"
@@ -64,11 +71,9 @@ jobs:
           cd "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI"
           "$YAAGL_WINE" YaaglProbe.exe --models
       - name: Exercise ScreenCaptureKit on the host desktop
+        if: ${{ !cancelled() && steps.wine.outcome == 'success' }}
         run: |
           root="$RUNNER_TEMP/yaagl-test"
-          if [[ "$(uname -m)" != arm64 ]]; then
-            HOST_ARCH=x86_64 Platforms/YAAGL/build-host.sh "$RUNNER_TEMP/BetterGI for YAAGL"
-          fi
           # Screen Recording permission belongs to the host; keep a distinct result when unavailable.
           set +e
           "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI for YAAGL.app/Contents/MacOS/BetterGIHost" --self-test "$root"
@@ -80,4 +85,5 @@ jobs:
             exit "$result"
           fi
       - name: Run upstream task replays in YAAGL Wine
+        if: ${{ !cancelled() && steps.wine.outcome == 'success' }}
         run: Platforms/YAAGL/replay-tests.sh "$RUNNER_TEMP/replays" "$YAAGL_WINE"

@@ -127,7 +127,14 @@ static void attach(NSURL *root, NSURL *payload, int attempts) {
 
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
-        if (argc > 1 && strcmp(argv[1], "--self-test")) { fprintf(stderr, "Usage: BetterGIHost [--self-test [YAAGL_DATA]]\n"); return 2; }
+        if (argc == 2 && strcmp(argv[1], "--test-pixels") == 0) {
+            BOOL ok = VerifyCaptureFramePacking();
+            fprintf(stderr, "%s native BGRA crop, padded rows and socket framing.\n", ok ? "PASS" : "FAIL");
+            return ok ? 0 : 1;
+        }
+        if (argc > 3 || (argc > 1 && strcmp(argv[1], "--self-test"))) {
+            fprintf(stderr, "Usage: BetterGIHost [--self-test [YAAGL_DATA] | --test-pixels]\n"); return 2;
+        }
         testing = argc > 1;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];

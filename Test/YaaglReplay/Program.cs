@@ -13,9 +13,8 @@ internal static class Program
         Directory.SetCurrentDirectory(AppContext.BaseDirectory);
         using var done = new ManualResetEventSlim();
         using var runner = AssemblyRunner.WithoutAppDomain(Path.GetFullPath("BetterGenshinImpact.UnitTest.dll"));
-        string[] sections = ["AutoArtifactSalvageTests", "AutoDomainTests", "AutoFightTests", "AutoFishingTests",
-            "AutoPathingTests", "GetGridIconsTests", "ResinPlanTests", "MusicTests"];
-        runner.TestCaseFilter = test => sections.Any(section => test.TestMethod.TestClass.Class.Name.Contains("." + section + "."));
+        runner.TestCaseFilter = test => test.TestMethod.TestClass.Class.Name.StartsWith("BetterGenshinImpact.UnitTest.GameTaskTests.", StringComparison.Ordinal)
+            || test.TestMethod.TestClass.Class.Name.StartsWith("BetterGenshinImpact.UnitTest.ScriptTests.", StringComparison.Ordinal);
         int executed = 0, errors = 0;
         runner.OnTestPassed = test => Console.WriteLine("PASS " + test.TestDisplayName);
         runner.OnTestFailed = test => Console.WriteLine($"FAIL {test.TestDisplayName}\n{test.ExceptionMessage}");
