@@ -1,0 +1,81 @@
+name: macOS 15 Wine input investigation
+on:
+  push:
+    branches: [test/yaagl-input-macos15]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  fixture:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.404
+      - name: Retrieve packaged application
+        uses: actions/download-artifact@v4
+        with:
+          name: BetterGI-YAAGL-arm64-macos-latest
+          run-id: 46984853738
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}
+      - name: Install diagnostic dispatcher in the disposable payload
+        run: |
+          sw_vers
+          ditto -x -k "$RUNNER_TEMP/BetterGI-YAAGL-arm64.zip" "$RUNNER_TEMP"
+          dotnet build Fischless.WindowsInput/Fischless.WindowsInput.csproj -c Release -p:Platform=x64 -o "$RUNNER_TEMP/dispatcher"
+          cp "$RUNNER_TEMP/dispatcher/Fischless.WindowsInput.dll" "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI/"
+      - name: Install YAAGL's pinned Wine runtime
+        id: wine
+        run: |
+          root="$RUNNER_TEMP/yaagl-test"
+          mkdir -p "$root/wineprefix"
+          curl -fLsS --retry 3 https://github.com/yaagl/anime-game-wine/releases/download/wine-11.0-signed/wine-devel-11.0-osx64-signed.tar.xz -o "$root/wine.tar.xz"
+          (cd "$root" && echo '4ebba536115e937c3826fa5808dbed50cd5e91c8454999b54cbe0cd2a43d8b4c  wine.tar.xz' | shasum -a 256 -c - && tar -xf wine.tar.xz)
+          rm "$root/wine.tar.xz" "$RUNNER_TEMP/BetterGI-YAAGL-arm64.zip"
+          loader="$root/wine/bin/wine64"
+          if [[ ! -x "$loader" ]]; then loader="$root/wine/bin/wine"; fi
+          export WINEPREFIX="$root/wineprefix" WINEESYNC=1
+          # This self-contained .NET payload needs neither the interactive Mono nor Gecko installer.
+          WINEDLLOVERRIDES='mscoree,mshtml=' "$loader" wineboot -i
+          # YAAGL installs DXMT separately from Wine when it launches Genshin. Reproduce
+          # that renderer in the disposable fixture runtime without needing a game installation.
+          rev=654f547ffab4e0c395ee368aad52bb4586b04576
+          curl -fLsS --retry 3 "https://github.com/yaagl/anime-game-wine/releases/download/dxmt-654f547/dxmt-$rev.zip" -o "$root/dxmt.zip"
+          (cd "$root" && echo 'fbc0721fb72ebafd2bad0dbdd3d13a52056fd10c4a9a699cee2689363823255b  dxmt.zip' | shasum -a 256 -c -)
+          mkdir "$root/dxmt"
+          unzip -p "$root/dxmt.zip" "dxmt-$rev.tar.gz" | tar -xzf - --strip-components=1 -C "$root/dxmt"
+          for dll in d3d10core.dll d3d11.dll dxgi.dll winemetal.dll; do
+            cp -f "$root/dxmt/x86_64-windows/$dll" "$root/wine/lib/wine/x86_64-windows/$dll"
+          done
+          cp -f "$root/dxmt/x86_64-unix/winemetal.so" "$root/wine/lib/wine/x86_64-unix/"
+          cp -f "$root/dxmt/x86_64-windows/winemetal.dll" "$WINEPREFIX/drive_c/windows/system32/"
+          echo "WINEPREFIX=$WINEPREFIX" >> "$GITHUB_ENV"
+          echo "WINEESYNC=1" >> "$GITHUB_ENV"
+          echo "YAAGL_WINE=$loader" >> "$GITHUB_ENV"
+      - name: Repeat input tests against D3D11 and GDI windows
+        run: |
+          host="$RUNNER_TEMP/BetterGI for YAAGL/BetterGI for YAAGL.app/Contents/MacOS/BetterGIHost"
+          root="$RUNNER_TEMP/yaagl-test"
+          result=0
+          for renderer in --self-test-d3d --self-test; do
+            echo "::group::${renderer}"
+            if ! "$host" "$renderer" "$root" > "$RUNNER_TEMP/$renderer.log" 2>&1; then result=1; fi
+            tail -n 150 "$RUNNER_TEMP/$renderer.log" | sed '/:fixme:/d'
+            echo "::endgroup::"
+          done
+          if [[ "$result" != 0 ]]; then
+            WINEDEBUG='+server' "$host" --self-test-d3d "$root" 2>&1 | awk '/send_hardware_message|get_message_reply|ACCESS_DENIED|access_denied|Win32Exception|PASS MacWindow|Wine exited/' > "$RUNNER_TEMP/guest-input-trace.log" || true
+            tail -n 120 "$RUNNER_TEMP/guest-input-trace.log"
+          fi
+          exit "$result"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wine-input-results
+          path: |
+            ${{ runner.temp }}/--self-test*.log
+            ${{ runner.temp }}/guest-input-trace.log
+          if-no-files-found: ignore
