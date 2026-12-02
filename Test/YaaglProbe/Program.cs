@@ -34,6 +34,7 @@ internal static class Program
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
             switch (args.SingleOrDefault())
             {
+                case "--wait-anchor": RuntimeFixture.WaitForDesktopAnchor(); break;
                 case "--window": RunWindow(false); break;
                 case "--window-d3d": RunWindow(true); break;
                 case "--d3d": D3dFixture.VerifyPresentation(); break;
