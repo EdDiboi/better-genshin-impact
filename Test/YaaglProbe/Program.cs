@@ -55,7 +55,13 @@ internal static class Program
             }
             return 0;
         }
-        catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine(error);
+            if (error is System.ComponentModel.Win32Exception && args is ["--verify"] or ["--gdi"] or ["--transport"])
+                RuntimeFixture.LogInputContext(User32.FindWindow(null, Title));
+            return 1;
+        }
     }
 
     /// <summary>测试通过实际输入事件改变像素，并在鼠标命中后移动和调整窗口大小。</summary>
@@ -71,12 +77,17 @@ internal static class Program
             refresh.Tick += (_, _) => graphics.Draw(form.ClientSize, state);
             refresh.Start();
         }
-        else form.Paint += (_, e) =>
+        else
         {
-            e.Graphics.Clear(state);
-            e.Graphics.FillRectangle(Brushes.Blue, 0, 0, 40, 24);
-            e.Graphics.FillRectangle(Brushes.Lime, form.ClientSize.Width - 16, form.ClientSize.Height - 16, 16, 16);
-        };
+            // 缩小时系统可保留旧客户区的像素，需要重画位于新右下角的标记。
+            form.ClientSizeChanged += (_, _) => form.Invalidate();
+            form.Paint += (_, e) =>
+            {
+                e.Graphics.Clear(state);
+                e.Graphics.FillRectangle(Brushes.Blue, 0, 0, 40, 24);
+                e.Graphics.FillRectangle(Brushes.Lime, form.ClientSize.Width - 16, form.ClientSize.Height - 16, 16, 16);
+            };
+        }
         form.KeyDown += (_, e) => { if (e.KeyCode == Keys.F8) { state = Color.Lime; form.Invalidate(); } };
         form.MouseClick += (_, e) =>
         {
