@@ -30,9 +30,12 @@ internal static class Program
         {
             Console.OutputEncoding = System.Text.Encoding.UTF8;
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
             switch (args.SingleOrDefault())
             {
-                case "--window": RunWindow(); break;
+                case "--window": RunWindow(false); break;
+                case "--window-d3d": RunWindow(true); break;
+                case "--d3d": D3dFixture.VerifyPresentation(); break;
                 case "--verify":
                     VerifyWindow(CaptureModes.MacWindow);
                     VerifyPreview(CaptureModes.MacWindow);
@@ -50,12 +53,19 @@ internal static class Program
     }
 
     /// <summary>测试通过实际输入事件改变像素，并在鼠标命中后移动和调整窗口大小。</summary>
-    private static void RunWindow()
+    private static void RunWindow(bool useD3d)
     {
         using var form = new Form { Text = Title, StartPosition = FormStartPosition.Manual,
             Location = new System.Drawing.Point(60, 50), ClientSize = new Size(800, 450), KeyPreview = true };
         Color state = Color.Red;
-        form.Paint += (_, e) =>
+        using var graphics = useD3d ? new D3dFixture(form) : null;
+        using var refresh = new System.Windows.Forms.Timer { Interval = 33 };
+        if (graphics != null)
+        {
+            refresh.Tick += (_, _) => graphics.Draw(form.ClientSize, state);
+            refresh.Start();
+        }
+        else form.Paint += (_, e) =>
         {
             e.Graphics.Clear(state);
             e.Graphics.FillRectangle(Brushes.Blue, 0, 0, 40, 24);
