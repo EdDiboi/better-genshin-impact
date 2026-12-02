@@ -36,6 +36,10 @@ internal static class Program
                 case "--window": RunWindow(false); break;
                 case "--window-d3d": RunWindow(true); break;
                 case "--d3d": D3dFixture.VerifyPresentation(); break;
+                case "--restart-probe":
+                    if (!int.TryParse(Environment.GetEnvironmentVariable("BETTERGI_MAC_RESTART_CODE"), out var code)
+                        || code is <= 0 or >= 126) throw new InvalidOperationException("Missing launcher restart status.");
+                    return code;
                 case "--verify":
                     VerifyWindow(CaptureModes.MacWindow);
                     VerifyPreview(CaptureModes.MacWindow);

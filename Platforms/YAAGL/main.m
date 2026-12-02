@@ -2,6 +2,7 @@
 #import "CaptureServer.h"
 
 static NSString *const fixtureTitle = @"BetterGI YAAGL test window";
+static const int restartCode = 75;
 static BOOL testing;
 static NSTask *fixture, *betterGI;
 
@@ -69,6 +70,7 @@ static NSTask *launch(NSURL *root, NSURL *payload, NSString *exe, NSArray *args,
     env[@"WINEPREFIX"] = child(root, @"wineprefix").path;
     env[@"WINEESYNC"] = @"1"; // The Genshin launch path sets this for both YAAGL renderers.
     [env addEntriesFromDictionary:bridge];
+    if (bridge.count) env[@"BETTERGI_MAC_RESTART_CODE"] = @(restartCode).stringValue;
     task.environment = env;
     if (!testing) {
         NSFileManager *fs = NSFileManager.defaultManager;
@@ -88,6 +90,10 @@ static NSTask *launch(NSURL *root, NSURL *payload, NSString *exe, NSArray *args,
         task.terminationHandler = ^(NSTask *task) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 int code = task.terminationStatus;
+                if (task.terminationReason == NSTaskTerminationReasonExit && code == restartCode) {
+                    betterGI = launch(root, payload, exe, testing ? @[@"--verify"] : @[], bridge);
+                    return;
+                }
                 finish(code, code ? [NSString stringWithFormat:@"Wine exited with status %d. See ~/Library/Logs/BetterGI for YAAGL/wine.log and the BetterGI log folder.", code] : nil);
             });
         };
@@ -119,7 +125,7 @@ static void attach(NSURL *root, NSURL *payload, int attempts) {
             NSDictionary *env = StartCaptureServer(matches.firstObject, &serverError);
             if (!env) finish(1, serverError.localizedDescription);
             betterGI = launch(root, payload, testing ? @"YaaglProbe.exe" : @"BetterGI.exe",
-                              testing ? @[@"--verify"] : @[], env);
+                              testing ? @[@"--restart-probe"] : @[], env);
 
         });
     }];

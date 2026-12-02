@@ -346,6 +346,20 @@ public class SystemControl
 
     public static void RestartApplication(string[] newArgs, bool graceful = false)
     {
+        // 配套宿主监控进程的生命周期；主实例从宿主重启以保留当前的录屏会话。
+        if (Fischless.GameCapture.MacOS.MacWindowCapture.IsAvailable
+            && newArgs.Length == 0 && InstanceBootstrap.Current.Context.IsRoot
+            && int.TryParse(Environment.GetEnvironmentVariable("BETTERGI_MAC_RESTART_CODE"), out int restartCode)
+            && restartCode is > 0 and < 126)
+        {
+            App.GetService<IConfigService>()?.Flush();
+            Environment.ExitCode = restartCode;
+            if (graceful)
+                System.Windows.Application.Current.Dispatcher.BeginInvoke(new Action(() => System.Windows.Application.Current.Shutdown(restartCode)));
+            else
+                Environment.Exit(restartCode);
+            return;
+        }
         // 获取当前程序路径
         using var currentProcess = Process.GetCurrentProcess();
         string exePath = currentProcess.MainModule!.FileName;
