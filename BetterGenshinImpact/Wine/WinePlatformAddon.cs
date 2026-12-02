@@ -5,6 +5,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using Fischless.GameCapture.MacOS;
 using Microsoft.Extensions.Logging;
+using OpenCvSharp;
 using Keys = System.Windows.Forms.Keys;
 using UiMessageBox = Wpf.Ui.Controls.MessageBox;
 
@@ -41,6 +42,8 @@ namespace BetterGenshinImpact.Platform.Wine
         {
             if (IsRunningOnWine)
             {
+                if (MacWindowCapture.IsAvailable) ConfigureYaaglOpenCv();
+
                 // 强制使用软件渲染，解决 WPF 硬件加速在 Wine 下的黑屏/崩溃问题
                 RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
                 System.Diagnostics.Debug.WriteLine("【兼容层】Wine环境检测：已启用软件渲染模式。");
@@ -58,6 +61,9 @@ namespace BetterGenshinImpact.Platform.Wine
                 }
             }
         }
+
+        /// <summary>使用单线程 OpenCV，避免 YAAGL Wine 在并行图像识别期间阻塞。</summary>
+        public static void ConfigureYaaglOpenCv() => Cv2.SetNumThreads(1);
 
         /// <summary>
         /// [全局静态] 检查物理按键状态 (封装 Win32 API)

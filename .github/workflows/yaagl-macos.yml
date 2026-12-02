@@ -55,8 +55,10 @@ jobs:
           (cd "$RUNNER_TEMP" && shasum -a 256 BetterGI-YAAGL-arm64.zip) >> "$GITHUB_STEP_SUMMARY"
           rm -rf "$build"
       - uses: actions/upload-artifact@v4
-        if: matrix.runner == 'macos-latest'
+        if: runner.arch == 'ARM64'
         with:
+          # macOS runner capacity can vary. Keep the second installable build for one week.
+          retention-days: ${{ matrix.runner == 'macos-15' && 7 || 0 }}
           name: BetterGI-YAAGL-arm64-${{ matrix.runner }}
           path: ${{ runner.temp }}/BetterGI-YAAGL-arm64.zip
           compression-level: 0
