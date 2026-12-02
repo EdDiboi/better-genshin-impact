@@ -127,6 +127,30 @@ static BOOL sendFrame(int fd, CVPixelBufferRef frame, const uint32_t r[6], NSMut
     return transfer(fd, &header, 4, YES) && transfer(fd, dst, count, YES);
 }
 
+BOOL VerifyCaptureFramePacking(void) {
+    // A five-pixel surface with an eight-pixel row stride makes padding and crop mistakes observable.
+    uint32_t pixels[32];
+    for (size_t i = 0; i < 32; i++) pixels[i] = 0xff000000 | (uint32_t)i;
+    CVPixelBufferRef frame = NULL;
+    if (CVPixelBufferCreateWithBytes(NULL, 5, 4, kCVPixelFormatType_32BGRA, pixels, 32,
+                                     NULL, NULL, NULL, &frame) != kCVReturnSuccess) return NO;
+    int sockets[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets)) { CVPixelBufferRelease(frame); return NO; }
+    uint32_t region[6] = {5, 4, 1, 1, 3, 2}, invalid[6] = {5, 4, 4, 1, 3, 2};
+    uint32_t size = 0, received[6] = {0};
+    NSMutableData *scratch = [NSMutableData data];
+    BOOL ok = validRegion(region) && !validRegion(invalid)
+        && sendFrame(sockets[0], frame, region, scratch)
+        && transfer(sockets[1], &size, sizeof(size), NO) && CFSwapInt32LittleToHost(size) == sizeof(received)
+        && transfer(sockets[1], received, sizeof(received), NO)
+        && memcmp(received, pixels + 9, 12) == 0 && memcmp(received + 3, pixels + 17, 12) == 0
+        && sendFrame(sockets[0], NULL, region, scratch) && transfer(sockets[1], &size, sizeof(size), NO) && size == 0;
+    close(sockets[0]);
+    close(sockets[1]);
+    CVPixelBufferRelease(frame);
+    return ok;
+}
+
 static void serve(int fd, NSString *token, SCWindow *window) {
     struct timeval timeout = {5, 0};
     int one = 1;
