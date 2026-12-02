@@ -6,7 +6,8 @@ using BetterGenshinImpact.Core.Recognition.OCR.Paddle;
 using BetterGenshinImpact.Core.Recognition.ONNX;
 using BetterGenshinImpact.GameTask;
 using Fischless.GameCapture;
-using Fischless.WindowsInput;
+using BetterGenshinImpact.Core.Input.Backends.Win32;
+using BetterGenshinImpact.Helpers;
 using Microsoft.ClearScript.V8;
 using Microsoft.Extensions.Logging.Abstractions;
 using OpenCvSharp;
@@ -49,6 +50,7 @@ internal static class Program
                 case "--gdi": VerifyWindow(CaptureModes.BitBlt); break;
                 case "--transport": FixtureTransport.Verify(Title, () => VerifyWindow(CaptureModes.MacWindow)); break;
                 case "--models": VerifyModels(); break;
+                case "--layout": LayoutFixture.Verify(); break;
                 default: return 2;
             }
             return 0;
@@ -93,34 +95,58 @@ internal static class Program
     /// <summary>同一前缀内按进程发现测试窗口，仅在该窗口处于前台时发送测试输入。</summary>
     private static void VerifyWindow(CaptureModes mode)
     {
+        if (mode == CaptureModes.MacWindow && (nameof(CaptureModes.WindowsGraphicsCapture).ToCaptureMode() != mode
+            || nameof(CaptureModes.BitBlt).ToCaptureMode() != CaptureModes.BitBlt
+            || "0".ToCaptureMode() != CaptureModes.BitBlt))
+            throw new InvalidOperationException("Unexpected capture mode when opening an existing configuration.");
         nint hwnd = SystemControl.FindHandleByProcessName("YaaglProbe");
         if (hwnd == 0 || hwnd != (nint)User32.FindWindow(null, Title))
             throw new InvalidOperationException("Cannot resolve the fixture by process and window title.");
         SystemControl.ActivateWindow(hwnd);
-        using var capture = GameCaptureFactory.Create(mode);
-        capture.Start(hwnd, new() { ["autoFixWin11BitBlt"] = false });
-        var input = new InputSimulator();
-        WaitForColor(2, 800);
+        using var runtime = mode == CaptureModes.MacWindow ? RuntimeFixture.Attach(hwnd) : null;
+        using var gdiCapture = runtime == null ? GameCaptureFactory.Create(mode) : null;
+        gdiCapture?.Start(hwnd, new() { ["autoFixWin11BitBlt"] = false });
+        var capture = runtime?.Capture ?? gdiCapture!;
+        using var inputBackend = runtime?.Input ?? new Win32InputBackend(hwnd);
+        var input = inputBackend.Foreground;
+        int initialHeight = runtime == null ? 450 : 600;
+        WaitForColor(2, 800, initialHeight);
         EnsureForeground();
         input.Keyboard.KeyPress(User32.VK.VK_F8);
-        WaitForColor(1, 800);
+        WaitForColor(1, 800, initialHeight);
         EnsureForeground();
         POINT origin = default;
         if (!User32.ClientToScreen(hwnd, ref origin)) throw new InvalidOperationException("ClientToScreen failed.");
-        var screen = Screen.PrimaryScreen!.Bounds;
-        input.Mouse.MoveMouseTo((origin.X + 230.5) * 65536 / screen.Width, (origin.Y + 160.5) * 65536 / screen.Height);
+        var screen = PrimaryScreen.WorkingArea;
+        input.Mouse.MoveMouseTo((origin.X + 230.5) * 65535 / screen.Width, (origin.Y + 160.5) * 65535 / screen.Height);
         Thread.Sleep(60);
         EnsureForeground();
         input.Mouse.LeftButtonClick();
-        WaitForColor(0, 960);
+        WaitForColor(0, 960, 540);
         Console.WriteLine($"PASS {mode}: process discovery, BGR, client bounds, key, click, move and resize.");
+        // 只测量读取一张已提交帧的开销；游戏渲染、输入响应和识别耗时另计。
+        if (mode == CaptureModes.MacWindow)
+        {
+            var timings = new double[40];
+            for (int i = 0; i < timings.Length; i++)
+            {
+                long start = Stopwatch.GetTimestamp();
+                using var sample = capture.Capture();
+                if (sample?.Frame.Width != 960 || sample.Frame.Height != 540)
+                    throw new InvalidDataException("Lost the resized client during repeated capture.");
+                timings[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            }
+            Array.Sort(timings);
+            double median = (timings[19] + timings[20]) / 2;
+            Console.WriteLine($"960x540 capture and BGRA-to-BGR conversion, 40 reads of the current frame: median {median:F1} ms, p95 {timings[37]:F1} ms.");
+        }
 
         void EnsureForeground()
         {
             if ((nint)User32.GetForegroundWindow() != hwnd) throw new InvalidOperationException("Fixture lost focus.");
         }
 
-        void WaitForColor(int channel, int width)
+        void WaitForColor(int channel, int width, int height)
         {
             bool Matches(Vec3b pixel, int dominant) => pixel[dominant] > 235 &&
                 pixel[(dominant + 1) % 3] < 20 && pixel[(dominant + 2) % 3] < 20;
@@ -136,7 +162,7 @@ internal static class Program
                         observed = $"{mat.Width}x{mat.Height}, BGR center={mat.At<Vec3b>(100,100)}, top marker={mat.At<Vec3b>(10,8)}, bottom marker={mat.At<Vec3b>(mat.Height-9,mat.Width-9)}";
                     else observed = $"{mat.Width}x{mat.Height} {mat.Type()}";
                 }
-                if (frame != null && frame.Frame.Width == width && frame.Frame.Height == width * 9 / 16 &&
+                if (frame != null && frame.Frame.Width == width && frame.Frame.Height == height &&
                     frame.Frame.Type() == MatType.CV_8UC3 && Matches(frame.Frame.At<Vec3b>(100, 100), channel) &&
                     Matches(frame.Frame.At<Vec3b>(10, 8), 0) && Matches(frame.Frame.At<Vec3b>(10, 37), 0) &&
                     Matches(frame.Frame.At<Vec3b>(10, 44), channel) &&

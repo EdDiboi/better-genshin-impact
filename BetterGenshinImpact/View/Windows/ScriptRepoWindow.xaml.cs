@@ -7,6 +7,7 @@ using BetterGenshinImpact.Helpers.Win32;
 using BetterGenshinImpact.Service;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Fischless.GameCapture.MacOS;
 using Meziantou.Framework.Win32;
 using Microsoft.Win32;
 using System;
@@ -49,7 +50,13 @@ public partial class ScriptRepoWindow
     public ObservableCollection<RepoChannel> RepoChannels => _repoChannels;
 
     // 选中的渠道
-    [ObservableProperty] private RepoChannel? _selectedRepoChannel;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowOfficialBrowserCatalog))]
+    private RepoChannel? _selectedRepoChannel;
+
+    /// <summary>YAAGL 下仅在选择官方渠道时提供明确的在线仓库入口。</summary>
+    public bool ShowOfficialBrowserCatalog => MacWindowCapture.IsAvailable
+        && SelectedRepoChannel != null && ScriptRepoUpdater.RepoChannels.ContainsKey(SelectedRepoChannel.Name);
 
     // 控制仓库地址是否只读
     [ObservableProperty] private bool _isRepoUrlReadOnly = true;
@@ -353,6 +360,23 @@ public partial class ScriptRepoWindow
             Config.ScriptRepoHintDotVisible = false;
             ScriptRepoUpdater.Instance.OpenLocalRepoInWebView();
             Close();
+        }
+    }
+
+    /// <summary>在 Mac 默认浏览器中打开官方脚本仓库。关闭对话框后，主窗口可以处理订阅剪贴板。</summary>
+    [RelayCommand]
+    private void OpenOfficialBrowserCatalog()
+    {
+        try
+        {
+            var browser = new ProcessStartInfo("winebrowser.exe") { UseShellExecute = false };
+            browser.ArgumentList.Add("https://bgi.sh/");
+            using var process = Process.Start(browser);
+            Close();
+        }
+        catch (Exception ex)
+        {
+            ThemedMessageBox.Warning($"无法打开链接: {ex.Message}", "错误");
         }
     }
 

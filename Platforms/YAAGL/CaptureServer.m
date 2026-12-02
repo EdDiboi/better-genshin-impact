@@ -6,7 +6,7 @@
 #import <unistd.h>
 
 @interface WindowStream : NSObject <SCStreamOutput, SCStreamDelegate>
-- (instancetype)initWithWindow:(SCWindow *)window width:(uint32_t)width height:(uint32_t)height;
+- (instancetype)initWithWindow:(SCWindow *)window width:(uint32_t)width height:(uint32_t)height diagnostics:(BOOL)diagnostics;
 - (CVPixelBufferRef)copyFrame CF_RETURNS_RETAINED;
 - (void)close;
 @end
@@ -15,13 +15,15 @@
     SCStream *_stream;
     CVPixelBufferRef _latest;
     BOOL _failed;
+    BOOL _reportFirstFrame;
     dispatch_semaphore_t _ready;
 }
 
-- (instancetype)initWithWindow:(SCWindow *)window width:(uint32_t)width height:(uint32_t)height {
+- (instancetype)initWithWindow:(SCWindow *)window width:(uint32_t)width height:(uint32_t)height diagnostics:(BOOL)diagnostics {
     self = [super init];
     if (!self) return nil;
     _ready = dispatch_semaphore_create(0);
+    _reportFirstFrame = diagnostics;
     SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
     SCStreamConfiguration *config = [SCStreamConfiguration new];
     config.width = width;
@@ -55,6 +57,12 @@
     NSNumber *status = attachments.firstObject[SCStreamFrameInfoStatus];
     if (!status || status.integerValue == SCFrameStatusIdle) return;
     CVPixelBufferRef image = status.integerValue == SCFrameStatusComplete ? CMSampleBufferGetImageBuffer(sample) : NULL;
+    if (_reportFirstFrame && image) {
+        _reportFirstFrame = NO;
+        fprintf(stderr, "First ScreenCaptureKit buffer %zux%zu, stride %zu, content %s.\n",
+                CVPixelBufferGetWidth(image), CVPixelBufferGetHeight(image), CVPixelBufferGetBytesPerRow(image),
+                [attachments.firstObject[SCStreamFrameInfoContentRect] description].UTF8String ?: "(unavailable)");
+    }
     @synchronized (self) {
         if (_failed) return;
         CVPixelBufferRelease(_latest);
@@ -211,7 +219,7 @@ static void serve(int fd, NSString *token, SCWindow *window, BOOL diagnostics) {
             if (r[0] != w || r[1] != h) {
                 [stream close];
                 w = r[0]; h = r[1];
-                stream = [[WindowStream alloc] initWithWindow:window width:w height:h];
+                stream = [[WindowStream alloc] initWithWindow:window width:w height:h diagnostics:diagnostics];
             }
             if (!stream || stream.failed) break;
             CVPixelBufferRef frame = [stream copyFrame];
