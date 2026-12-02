@@ -21,10 +21,15 @@ jobs:
           run-id: 46984853738
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}
-      - name: Install diagnostic dispatcher in the disposable payload
+      - name: Build investigation tools against the packaged application
         run: |
           sw_vers
           ditto -x -k "$RUNNER_TEMP/BetterGI-YAAGL-arm64.zip" "$RUNNER_TEMP"
+          package="$RUNNER_TEMP/BetterGI for YAAGL"
+          Platforms/YAAGL/build-host.sh "$package"
+          dotnet build Test/YaaglProbe/YaaglInputDiagnostic.csproj -c Release -p:EnableWindowsTargeting=true \
+            "-p:DiagnosticPayload=$package/BetterGI" -o "$RUNNER_TEMP/guest"
+          cp "$RUNNER_TEMP/guest/YaaglProbe.dll" "$package/BetterGI/"
           dotnet build Fischless.WindowsInput/Fischless.WindowsInput.csproj -c Release -p:Platform=x64 -o "$RUNNER_TEMP/dispatcher"
           cp "$RUNNER_TEMP/dispatcher/Fischless.WindowsInput.dll" "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI/"
       - name: Install YAAGL's pinned Wine runtime
@@ -55,27 +60,41 @@ jobs:
           echo "WINEPREFIX=$WINEPREFIX" >> "$GITHUB_ENV"
           echo "WINEESYNC=1" >> "$GITHUB_ENV"
           echo "YAAGL_WINE=$loader" >> "$GITHUB_ENV"
-      - name: Repeat input tests against D3D11 and GDI windows
+      - name: Compare the cold fixture with one native foreground click
         run: |
           host="$RUNNER_TEMP/BetterGI for YAAGL/BetterGI for YAAGL.app/Contents/MacOS/BetterGIHost"
           root="$RUNNER_TEMP/yaagl-test"
           result=0
-          for renderer in --self-test-d3d --self-test; do
-            echo "::group::${renderer}"
-            if ! "$host" "$renderer" "$root" > "$RUNNER_TEMP/$renderer.log" 2>&1; then result=1; fi
-            tail -n 150 "$RUNNER_TEMP/$renderer.log" | sed '/:fixme:/d'
+          for test in cold foreground-click; do
+            post=0
+            if [[ "$test" == foreground-click ]]; then post=1; fi
+            log="$RUNNER_TEMP/$test.log"
+            status=0
+            BETTERGI_QA_POST_FIXTURE_CLICK="$post" "$host" --self-test-d3d "$root" > "$log" 2>&1 || status=$?
+            echo "::group::$test (host status $status)"
+            grep -E 'QA |Desktop object identity|Window station |Wine input context|PASS MacWindow|SendInput accepted|Wine exited|Screen Recording' "$log" || true
             echo "::endgroup::"
+            echo "$test host status $status" >> "$GITHUB_STEP_SUMMARY"
+            if ! grep -q 'QA before F8' "$log" || ! grep -q 'QA after F8' "$log"; then result=1; fi
+            if [[ "$test" == cold ]]; then
+              if [[ "$status" != 0 ]] && ! grep -q 'SendInput accepted 0/2 events (Win32 error 5)' "$log"; then result=1; fi
+            else
+              if grep -q 'QA native click posted' "$log"; then
+                if ! grep -q 'QA fixture received left down while red' "$log" || [[ "$status" != 0 ]]; then result=1; fi
+              elif grep -q 'QA native click skipped' "$log"; then
+                echo 'Native click was not attempted. See its gate in foreground-click.log.' >> "$GITHUB_STEP_SUMMARY"
+                if [[ "$status" != 0 ]] && ! grep -q 'SendInput accepted 0/2 events (Win32 error 5)' "$log"; then result=1; fi
+              else
+                result=1
+              fi
+            fi
           done
-          if [[ "$result" != 0 ]]; then
-            WINEDEBUG='+server' "$host" --self-test-d3d "$root" 2>&1 | awk '/send_hardware_message|get_message_reply|ACCESS_DENIED|access_denied|Win32Exception|PASS MacWindow|Wine exited/' > "$RUNNER_TEMP/guest-input-trace.log" || true
-            tail -n 120 "$RUNNER_TEMP/guest-input-trace.log"
-          fi
           exit "$result"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: wine-input-results
+          name: wine-desktop-comparison
           path: |
-            ${{ runner.temp }}/--self-test*.log
-            ${{ runner.temp }}/guest-input-trace.log
+            ${{ runner.temp }}/cold.log
+            ${{ runner.temp }}/foreground-click.log
           if-no-files-found: ignore

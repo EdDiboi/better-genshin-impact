@@ -1,10 +1,11 @@
 #import <Cocoa/Cocoa.h>
 #import "CaptureServer.h"
 
-static NSString *const fixtureTitle = @"BetterGI YAAGL test window";
+static NSString *fixtureTitle;
 static const int restartCode = 75;
 static BOOL testing;
 static NSTask *fixture, *betterGI;
+static dispatch_source_t fixtureFocusTimer;
 
 static void finish(int code, NSString *message) {
     if (fixture.running) [fixture terminate];
@@ -72,6 +73,7 @@ static NSTask *launch(NSURL *root, NSURL *payload, NSString *exe, NSArray *args,
     env[@"WINEPREFIX"] = child(root, @"wineprefix").path;
     env[@"WINEESYNC"] = @"1"; // The Genshin launch path sets this for both YAAGL renderers.
     [env addEntriesFromDictionary:bridge];
+    if (testing) env[@"BETTERGI_QA_FIXTURE_TITLE"] = fixtureTitle;
     if (bridge.count) env[@"BETTERGI_MAC_RESTART_CODE"] = @(restartCode).stringValue;
     task.environment = env;
     if (!testing) {
@@ -104,6 +106,69 @@ static NSTask *launch(NSURL *root, NSURL *payload, NSString *exe, NSArray *args,
     return task;
 }
 
+// Return a reason when the click could not be safely posted. This is only used in the disposable CI fixture.
+static NSString *postFixtureClick(SCWindow *window) {
+    NSDictionary *env = NSProcessInfo.processInfo.environment;
+    if (![env[@"GITHUB_ACTIONS"] isEqualToString:@"true"] ||
+        ![env[@"RUNNER_ENVIRONMENT"] isEqualToString:@"github-hosted"]) return @"outside the hosted runner";
+    if (!CGPreflightPostEventAccess()) return @"macOS event posting permission unavailable";
+    pid_t pid = window.owningApplication.processID;
+    if (!fixture.running || pid <= 0 || ![window.title isEqualToString:fixtureTitle]) return @"fixture identity unavailable";
+    if (NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier != pid) return @"fixture owner is not frontmost";
+    CGPoint point = CGPointMake(CGRectGetMidX(window.frame), CGRectGetMidY(window.frame));
+    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+    for (NSDictionary *entry in windows) {
+        if ([entry[(__bridge NSString *)kCGWindowAlpha] doubleValue] <= 0) continue;
+        NSDictionary *bounds = entry[(__bridge NSString *)kCGWindowBounds];
+        CGRect frame;
+        if (!bounds || !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds, &frame))
+            return @"cannot resolve the front-to-back window bounds";
+        if (!CGRectContainsPoint(frame, point)) continue;
+        // The random title is propagated only to the processes started for this host's trial.
+        if ([entry[(__bridge NSString *)kCGWindowNumber] unsignedIntValue] != window.windowID ||
+            [entry[(__bridge NSString *)kCGWindowOwnerPID] intValue] != pid ||
+            ![entry[(__bridge NSString *)kCGWindowName] isEqualToString:fixtureTitle] ||
+            !CGRectContainsPoint(CGRectInset(frame, 40, 60), point)) return @"fixture does not own the visible interior point";
+        NSPoint local = NSMakePoint(point.x - CGRectGetMinX(frame), CGRectGetMaxY(frame) - point.y);
+        NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+        NSEvent *down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:local modifierFlags:0 timestamp:now
+            windowNumber:window.windowID context:nil eventNumber:1 clickCount:1 pressure:1.0f];
+        NSEvent *up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:local modifierFlags:0 timestamp:now
+            windowNumber:window.windowID context:nil eventNumber:1 clickCount:1 pressure:0.0f];
+        CGEventRef mouseDown = down.CGEvent, mouseUp = up.CGEvent;
+        if (!mouseDown || !mouseUp) return @"could not construct the fixture click";
+        if (!fixture.running || NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier != pid)
+            return @"fixture left foreground before event posting";
+        CGEventSetLocation(mouseDown, point);
+        CGEventSetLocation(mouseUp, point);
+        CGEventPostToPid(pid, mouseDown);
+        CGEventPostToPid(pid, mouseUp);
+        fprintf(stderr, "QA native click posted to PID %d, window %u, point %.1f,%.1f.\n", pid, window.windowID, point.x, point.y);
+        return nil;
+    }
+    return @"fixture interior is not visible in the WindowServer list";
+}
+
+static void observeFixture(SCWindow *window) {
+    pid_t pid = window.owningApplication.processID;
+    NSISO8601DateFormatter *timestamp = [NSISO8601DateFormatter new];
+    timestamp.formatOptions = NSISO8601DateFormatWithInternetDateTime | NSISO8601DateFormatWithFractionalSeconds;
+    void (^sample)(void) = ^{
+        fprintf(stderr, "QA native focus %s: window %u, owner PID %d, fixture task PID %d, frontmost PID %d.\n",
+                [timestamp stringFromDate:NSDate.date].UTF8String, window.windowID, pid,
+                fixture.processIdentifier, NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier);
+    };
+    sample();
+    fixtureFocusTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_timer(fixtureFocusTimer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), NSEC_PER_SEC / 2, NSEC_PER_MSEC * 20);
+    dispatch_source_set_event_handler(fixtureFocusTimer, sample);
+    dispatch_resume(fixtureFocusTimer);
+    if ([NSProcessInfo.processInfo.environment[@"BETTERGI_QA_POST_FIXTURE_CLICK"] isEqualToString:@"1"]) {
+        NSString *reason = postFixtureClick(window);
+        if (reason) fprintf(stderr, "QA native click skipped: %s.\n", reason.UTF8String);
+    }
+}
+
 static void attach(NSURL *root, NSURL *payload, int attempts) {
     [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
         completionHandler:^(SCShareableContent *content, NSError *error) {
@@ -125,6 +190,7 @@ static void attach(NSURL *root, NSURL *payload, int attempts) {
                 : @"Start Genshin Impact through YAAGL and leave exactly one game window visible, then reopen BetterGI.");
             if (testing) fprintf(stderr, "Selected ScreenCaptureKit window %u, frame %s.\n", matches.firstObject.windowID,
                                  NSStringFromRect(matches.firstObject.frame).UTF8String);
+            if (testing) observeFixture(matches.firstObject);
             NSError *serverError = nil;
             NSDictionary *env = StartCaptureServer(matches.firstObject, testing, &serverError);
             if (!env) finish(1, serverError.localizedDescription);
@@ -160,6 +226,7 @@ int main(int argc, const char *argv[]) {
             return ok ? 0 : 1;
         }
         testing = action == TestWindow || action == TestDirect3D;
+        if (testing) fixtureTitle = [@"BetterGI YAAGL test window " stringByAppendingString:NSUUID.UUID.UUIDString];
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         dispatch_async(dispatch_get_main_queue(), ^{

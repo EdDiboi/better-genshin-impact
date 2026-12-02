@@ -1,4 +1,5 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using BetterGenshinImpact.Core.Config;
 using BetterGenshinImpact.Core.Mask;
 using BetterGenshinImpact.GameTask.Runtime;
@@ -13,6 +14,48 @@ namespace YaaglProbe;
 /// <summary>使用与首页相同的 Win32 附着流程，不读取或改写用户已有的设置。</summary>
 internal static class RuntimeFixture
 {
+    /// <summary>输入失败时记录 Wine 内的窗口和桌面，帮助区分焦点变化与输入桌面不一致。</summary>
+    public static void LogInputContext(HWND fixture, string stage = "after exception")
+    {
+        try
+        {
+            var foreground = User32.GetForegroundWindow();
+            var targetThread = User32.GetWindowThreadProcessId(fixture, out var targetProcess);
+            uint senderThread = Kernel32.GetCurrentThreadId();
+            var senderDesktop = User32.GetThreadDesktop(senderThread);
+            var targetDesktop = User32.GetThreadDesktop(targetThread);
+            var station = User32.GetProcessWindowStation();
+            const uint readDesktopObjects = 1;
+            using var inputDesktop = User32.OpenInputDesktop(0, false, readDesktopObjects);
+            int inputError = Marshal.GetLastWin32Error();
+            nint active = inputDesktop.DangerousGetHandle();
+            var gui = new User32.GUITHREADINFO { cbSize = (uint)Marshal.SizeOf<User32.GUITHREADINFO>() };
+            bool hasFocus = User32.GetGUIThreadInfo(targetThread, ref gui);
+            Console.Error.WriteLine($"{DateTime.UtcNow:O} QA {stage}, sender TID={senderThread}, active desktop open error={(active == 0 ? inputError : 0)}, " +
+                $"target GUI query={hasFocus}, focused HWND=0x{(nint)gui.hwndFocus:X}.");
+            Console.Error.WriteLine($"Desktop object identity: sender/target={Same((nint)senderDesktop, (nint)targetDesktop)}, " +
+                $"sender/input={Same((nint)senderDesktop, active)}, target/input={Same((nint)targetDesktop, active)}.");
+            Console.Error.WriteLine($"Wine input context: fixture 0x{(nint)fixture:X} (PID {targetProcess}, TID {targetThread}), foreground 0x{(nint)foreground:X}.");
+            Console.Error.WriteLine($"Window station {Name((nint)station)}, sender desktop {Name((nint)senderDesktop)}, " +
+                $"fixture desktop {Name((nint)targetDesktop)}, input desktop {Name(active)}.");
+        }
+        catch (Exception diagnosticError)
+        {
+            Console.Error.WriteLine($"Wine input context unavailable: {diagnosticError.Message}");
+        }
+
+        static string Same(nint first, nint second)
+        {
+            if (first == 0 || second == 0) return "unavailable";
+            bool same = Kernel32.CompareObjectHandles(first, second);
+            int error = Marshal.GetLastWin32Error();
+            return same ? "same" : $"false(error={error})";
+        }
+
+        static string Name(nint handle) => handle == 0 ? "<unavailable>" :
+            User32.GetUserObjectInformation<string>(handle, User32.UserObjectInformationType.UOI_NAME);
+    }
+
     /// <summary>把测试窗口扩到任务引擎所需的最小高度，再绑定实际输入与截图后端。</summary>
     public static GameRuntime Attach(nint window)
     {

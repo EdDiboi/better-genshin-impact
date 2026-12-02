@@ -21,7 +21,7 @@ namespace YaaglProbe;
 /// <summary>在 Wine 游戏前缀内验证窗口绑定、截图、输入和本地推理。</summary>
 internal static class Program
 {
-    private const string Title = "BetterGI YAAGL test window";
+    private static readonly string Title = Environment.GetEnvironmentVariable("BETTERGI_QA_FIXTURE_TITLE") ?? "BetterGI YAAGL test window";
 
     /// <summary>命令行启动测试窗口或验证进程，失败时返回非零退出码。</summary>
     [STAThread]
@@ -55,7 +55,13 @@ internal static class Program
             }
             return 0;
         }
-        catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine(error);
+            if (error is System.ComponentModel.Win32Exception && args is ["--verify"] or ["--gdi"] or ["--transport"])
+                RuntimeFixture.LogInputContext(User32.FindWindow(null, Title));
+            return 1;
+        }
     }
 
     /// <summary>测试通过实际输入事件改变像素，并在鼠标命中后移动和调整窗口大小。</summary>
@@ -71,13 +77,24 @@ internal static class Program
             refresh.Tick += (_, _) => graphics.Draw(form.ClientSize, state);
             refresh.Start();
         }
-        else form.Paint += (_, e) =>
+        else
         {
-            e.Graphics.Clear(state);
-            e.Graphics.FillRectangle(Brushes.Blue, 0, 0, 40, 24);
-            e.Graphics.FillRectangle(Brushes.Lime, form.ClientSize.Width - 16, form.ClientSize.Height - 16, 16, 16);
-        };
+            // 缩小时系统可保留旧客户区的像素，需要重画位于新右下角的标记。
+            form.ClientSizeChanged += (_, _) => form.Invalidate();
+            form.Paint += (_, e) =>
+            {
+                e.Graphics.Clear(state);
+                e.Graphics.FillRectangle(Brushes.Blue, 0, 0, 40, 24);
+                e.Graphics.FillRectangle(Brushes.Lime, form.ClientSize.Width - 16, form.ClientSize.Height - 16, 16, 16);
+            };
+        }
         form.KeyDown += (_, e) => { if (e.KeyCode == Keys.F8) { state = Color.Lime; form.Invalidate(); } };
+        form.MouseDown += (_, e) =>
+        {
+            if (Environment.GetEnvironmentVariable("BETTERGI_QA_POST_FIXTURE_CLICK") == "1" && state == Color.Red
+                && e.Button == MouseButtons.Left)
+                Console.WriteLine($"{DateTime.UtcNow:O} QA fixture received left down while red at {e.X},{e.Y}, HWND=0x{form.Handle:X}.");
+        };
         form.MouseClick += (_, e) =>
         {
             if (state != Color.Lime || Math.Abs(e.X - 230) > 3 || Math.Abs(e.Y - 160) > 3) return;
@@ -112,7 +129,10 @@ internal static class Program
         int initialHeight = runtime == null ? 450 : 600;
         WaitForColor(2, 800, initialHeight);
         EnsureForeground();
-        input.Keyboard.KeyPress(User32.VK.VK_F8);
+        RuntimeFixture.LogInputContext(hwnd, "before F8");
+        EnsureForeground();
+        try { input.Keyboard.KeyPress(User32.VK.VK_F8); }
+        finally { RuntimeFixture.LogInputContext(hwnd, "after F8"); }
         WaitForColor(1, 800, initialHeight);
         EnsureForeground();
         POINT origin = default;
