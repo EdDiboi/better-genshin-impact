@@ -6,12 +6,12 @@ permissions:
   contents: read
 jobs:
   retina:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: a40882a235dda3fd113246b6720b3dd92d469e15
+          ref: ddc105948a372ea0ecf9d507e1b70e2d652f6b7b
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.404
@@ -21,7 +21,7 @@ jobs:
       - name: Build the unchanged release app and fixture
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = a40882a235dda3fd113246b6720b3dd92d469e15
+          test "$(git rev-parse HEAD)" = ddc105948a372ea0ecf9d507e1b70e2d652f6b7b
           package="$RUNNER_TEMP/BetterGI for YAAGL"
           Platforms/YAAGL/build-payload.sh "$package"
           Platforms/YAAGL/build-host.sh "$package"
