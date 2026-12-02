@@ -205,7 +205,7 @@ public partial class HomePageViewModel : ViewModel, IDisposable
             ? x.EnumName is nameof(CaptureModes.MacWindow) or nameof(CaptureModes.BitBlt)
             : x.EnumName != nameof(CaptureModes.MacWindow)).ToList();
         if (!_modeNames.Any(x => x.EnumName == Config.CaptureMode))
-            Config.CaptureMode = HasMacCapture ? nameof(CaptureModes.MacWindow) : nameof(CaptureModes.BitBlt);
+            Config.CaptureMode = HasMacCapture ? Config.CaptureMode.ToCaptureMode().ToString() : nameof(CaptureModes.BitBlt);
 
         // WindowsGraphicsCapture 只支持 Win10 18362 及以上的版本 (Windows 10 version 1903 or later)
         // https://github.com/babalae/better-genshin-impact/issues/394

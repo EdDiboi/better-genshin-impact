@@ -25,6 +25,10 @@ def build(payload):
             run("git", "init", "-q")
             run("git", "fetch", "-q", "--depth=1", "https://github.com/" + repo, commit)
             run("git", "checkout", "-q", "--detach", "FETCH_HEAD")
+            if destination == "Map/Editor":
+                # Keep the inlined map tiles and use upstream's browser file picker
+                # and JSON download when the WebView2 host objects are absent.
+                run("git", "apply", str(pathlib.Path(__file__).resolve().with_name("map-browser.patch")))
             # Some upstream lock entries reference regional HTTP mirrors. Retain the
             # pinned versions and integrity hashes and use the canonical npm tarballs.
             path = root / "package-lock.json"

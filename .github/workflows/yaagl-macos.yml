@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-latest, macos-15-intel]
+        runner: [macos-latest, macos-15, macos-15-intel]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 50
     steps:
@@ -41,6 +41,7 @@ jobs:
           cp Platforms/YAAGL/README.md "$RUNNER_TEMP/BetterGI for YAAGL/README.md"
           ditto -c -k --keepParent "$RUNNER_TEMP/BetterGI for YAAGL" "$RUNNER_TEMP/BetterGI-YAAGL-arm64.zip"
       - uses: actions/upload-artifact@v4
+        if: matrix.runner == 'macos-latest'
         with:
           name: BetterGI-YAAGL-arm64-${{ matrix.runner }}
           path: ${{ runner.temp }}/BetterGI-YAAGL-arm64.zip
@@ -53,6 +54,7 @@ jobs:
           "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI for YAAGL.app/Contents/MacOS/BetterGIHost" --test-pixels
       - name: Install YAAGL's pinned Wine runtime
         id: wine
+        if: runner.arch == 'ARM64'
         run: |
           root="$RUNNER_TEMP/yaagl-test"
           mkdir -p "$root/wineprefix"
@@ -79,10 +81,15 @@ jobs:
           echo "WINEPREFIX=$WINEPREFIX" >> "$GITHUB_ENV"
           echo "WINEESYNC=1" >> "$GITHUB_ENV"
           echo "YAAGL_WINE=$loader" >> "$GITHUB_ENV"
-      - name: Run packaged OCR, YOLO, Unicode and script engine checks
+      - name: Run packaged OCR, YOLO, Unicode, script engine and WPF shell checks
+        if: ${{ !cancelled() && steps.wine.outcome == 'success' }}
         run: |
           cd "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI"
           "$YAAGL_WINE" YaaglProbe.exe --models
+          # The shell creates a first-run config. Keep the packaged payload pristine.
+          copy=$(mktemp -d "$RUNNER_TEMP/yaagl-layout.XXXXXX")
+          cp -cR . "$copy/"
+          (cd "$copy" && "$YAAGL_WINE" YaaglProbe.exe --layout)
       - name: Identify the hosted Mac's Metal device
         id: metal
         if: ${{ !cancelled() && steps.wine.outcome == 'success' }}
@@ -110,8 +117,8 @@ jobs:
           set +e
           fixture=--self-test
           if [[ "${{ steps.graphics.outcome }}" == success ]]; then fixture=--self-test-d3d; fi
-          "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI for YAAGL.app/Contents/MacOS/BetterGIHost" "$fixture" "$root"
-          result=$?
+          "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI for YAAGL.app/Contents/MacOS/BetterGIHost" "$fixture" "$root" 2>&1 | tee "$RUNNER_TEMP/BetterGI-fixture.log"
+          result=${PIPESTATUS[0]}
           set -e
           if [[ "$result" == 77 ]]; then
             echo 'ScreenCaptureKit fixture skipped: runner lacks Screen Recording consent.' >> "$GITHUB_STEP_SUMMARY"
@@ -123,8 +130,22 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: capture-diagnostic-${{ matrix.runner }}
-          path: ${{ runner.temp }}/yaagl-test/wineprefix/drive_c/users/*/Temp/BetterGI-synthetic-fixture.png
+          path: |
+            ${{ runner.temp }}/BetterGI-fixture.log
+            ${{ runner.temp }}/yaagl-test/wineprefix/drive_c/users/**/BetterGI-synthetic-fixture.png
           if-no-files-found: ignore
       - name: Run upstream task replays in YAAGL Wine
         if: ${{ !cancelled() && steps.wine.outcome == 'success' }}
         run: Platforms/YAAGL/replay-tests.sh "$RUNNER_TEMP/replays" "$YAAGL_WINE"
+      - uses: actions/setup-python@v5
+        if: ${{ !cancelled() && runner.arch == 'ARM64' }}
+        with:
+          python-version: '3.12'
+      - name: Import, edit and export a route in the offline Mac browser editor
+        if: ${{ !cancelled() && runner.arch == 'ARM64' }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/editor-check"
+          "$RUNNER_TEMP/editor-check/bin/python" -m pip install 'playwright==1.62.0'
+          "$RUNNER_TEMP/editor-check/bin/python" Test/YaaglProbe/map-editor-check.py \
+            "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI/Assets/Map/Editor/index.html" \
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
