@@ -32,14 +32,28 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Build both apphosts and recognition assets
+      - name: Build and verify the installable archive
         run: |
           sw_vers
-          Platforms/YAAGL/build-payload.sh "$RUNNER_TEMP/BetterGI for YAAGL"
-          Platforms/YAAGL/build-host.sh "$RUNNER_TEMP/BetterGI for YAAGL"
-          lipo "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI for YAAGL.app/Contents/MacOS/BetterGIHost" -verify_arch arm64
-          cp Platforms/YAAGL/README.md "$RUNNER_TEMP/BetterGI for YAAGL/README.md"
-          ditto -c -k --keepParent "$RUNNER_TEMP/BetterGI for YAAGL" "$RUNNER_TEMP/BetterGI-YAAGL-arm64.zip"
+          build=$(mktemp -d "$RUNNER_TEMP/yaagl-build.XXXXXX")
+          package="$build/BetterGI for YAAGL"
+          archive="$RUNNER_TEMP/BetterGI-YAAGL-arm64.zip"
+          Platforms/YAAGL/build-payload.sh "$package"
+          Platforms/YAAGL/build-host.sh "$package"
+          cp Platforms/YAAGL/README.md "$package/README.md"
+          ditto -c -k --keepParent "$package" "$archive"
+          # Exercise the same extracted directory layout that Finder gives the user.
+          unzip -tq "$archive"
+          ditto -x -k "$archive" "$RUNNER_TEMP"
+          installed="$RUNNER_TEMP/BetterGI for YAAGL"
+          app="$installed/BetterGI for YAAGL.app"
+          codesign --verify --strict "$app"
+          test -x "$app/Contents/MacOS/BetterGIHost"
+          lipo "$app/Contents/MacOS/BetterGIHost" -verify_arch arm64
+          cmp "$package/BetterGI/BetterGI.exe" "$installed/BetterGI/BetterGI.exe"
+          cmp "$package/BetterGI/YaaglProbe.exe" "$installed/BetterGI/YaaglProbe.exe"
+          (cd "$RUNNER_TEMP" && shasum -a 256 BetterGI-YAAGL-arm64.zip) >> "$GITHUB_STEP_SUMMARY"
+          rm -rf "$build"
       - uses: actions/upload-artifact@v4
         if: matrix.runner == 'macos-latest'
         with:

@@ -54,9 +54,11 @@ static NSURL *chooseLauncher(void) {
         NSAlert *alert = [NSAlert new];
         alert.messageText = @"Which YAAGL installation is running the game?";
         for (NSURL *url in found) [alert addButtonWithTitle:url.lastPathComponent];
+        [alert addButtonWithTitle:@"Choose Other Folder…"];
         [alert addButtonWithTitle:@"Cancel"];
         NSInteger choice = [alert runModal] - NSAlertFirstButtonReturn;
-        return choice >= 0 && choice < (NSInteger)found.count ? found[choice] : nil;
+        if (choice >= 0 && choice < (NSInteger)found.count) return found[choice];
+        if (choice != (NSInteger)found.count) return nil;
     }
     return chooseDirectory(@"Choose the YAAGL data folder containing wine and wineprefix.");
 }
@@ -133,18 +135,31 @@ static void attach(NSURL *root, NSURL *payload, int attempts) {
     }];
 }
 
+typedef enum { InvalidArguments, LaunchBetterGI, TestWindow, TestDirect3D, TestPixels } HostAction;
+
+static HostAction parseArguments(int argc, const char *argv[]) {
+    if (argc == 1) return LaunchBetterGI;
+    if (argc < 2 || argc > 3 || (argc == 3 && (!argv[2][0] || argv[2][0] == '-'))) return InvalidArguments;
+    if (strcmp(argv[1], "--yaagl-data") == 0 && argc == 3) return LaunchBetterGI;
+    if (strcmp(argv[1], "--self-test") == 0) return TestWindow;
+    if (strcmp(argv[1], "--self-test-d3d") == 0) return TestDirect3D;
+    if (strcmp(argv[1], "--test-pixels") == 0 && argc == 2) return TestPixels;
+    return InvalidArguments;
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
-        if (argc == 2 && strcmp(argv[1], "--test-pixels") == 0) {
+        HostAction action = parseArguments(argc, argv);
+        if (action == InvalidArguments) {
+            fprintf(stderr, "Usage: BetterGIHost [--yaagl-data YAAGL_DATA | --self-test [YAAGL_DATA] | --self-test-d3d [YAAGL_DATA] | --test-pixels]\n");
+            return 2;
+        }
+        if (action == TestPixels) {
             BOOL ok = VerifyCaptureFramePacking();
             fprintf(stderr, "%s native BGRA crop, padded rows and socket framing.\n", ok ? "PASS" : "FAIL");
             return ok ? 0 : 1;
         }
-        BOOL d3d = argc > 1 && strcmp(argv[1], "--self-test-d3d") == 0;
-        if (argc > 3 || (argc > 1 && !d3d && strcmp(argv[1], "--self-test"))) {
-            fprintf(stderr, "Usage: BetterGIHost [--self-test [YAAGL_DATA] | --self-test-d3d [YAAGL_DATA] | --test-pixels]\n"); return 2;
-        }
-        testing = argc > 1;
+        testing = action == TestWindow || action == TestDirect3D;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -163,7 +178,7 @@ int main(int argc, const char *argv[]) {
                 finish(1, @"Move the extracted package to a writable folder and select its BetterGI directory.");
             if (!CGPreflightScreenCaptureAccess() && (testing || !CGRequestScreenCaptureAccess()))
                 finish(testing ? 77 : 1, @"Allow BetterGI for YAAGL in System Settings → Privacy & Security → Screen & System Audio Recording, then reopen it.");
-            if (testing) fixture = launch(root, payload, @"YaaglProbe.exe", @[d3d ? @"--window-d3d" : @"--window"], @{});
+            if (testing) fixture = launch(root, payload, @"YaaglProbe.exe", @[action == TestDirect3D ? @"--window-d3d" : @"--window"], @{});
             attach(root, payload, 45);
         });
         [NSApp run];

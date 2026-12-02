@@ -116,6 +116,47 @@ static BOOL validRegion(const uint32_t r[6]) {
         && r[4] && r[5] && r[4] <= r[0] && r[5] <= r[1] && r[2] <= r[0]-r[4] && r[3] <= r[1]-r[5];
 }
 
+// WindowServer and Wine update independently. A smaller client can fit inside stale native
+// bounds, so even a successful mapping must be revalidated after a bounded interval.
+typedef struct {
+    uint32_t request[10], region[6];
+    NSTimeInterval nextCheck;
+    BOOL valid;
+} GeometryCache;
+
+typedef BOOL (^RegionReader)(const uint32_t *request, uint32_t *region, BOOL changed);
+
+static BOOL refreshGeometry(GeometryCache *cache, const uint32_t request[10], NSTimeInterval now, RegionReader readRegion) {
+    BOOL changed = memcmp(cache->request, request, sizeof(cache->request)) != 0;
+    if (changed || now >= cache->nextCheck) {
+        memcpy(cache->request, request, sizeof(cache->request));
+        cache->valid = readRegion(request, cache->region, changed);
+        cache->nextCheck = now + (cache->valid ? 0.25 : 1.0 / 60);
+    }
+    return cache->valid;
+}
+
+// Simulate a same-origin shrink where one native query still returns the old surface.
+static BOOL verifyGeometryRefresh(void) {
+    GeometryCache cache = {0};
+    uint32_t request[10] = {968, 574, 4, 30, 960, 540, 144, 130, 1920, 1080};
+    __block uint32_t width = 960, height = 572, calls = 0;
+    RegionReader readRegion = ^BOOL(const uint32_t *client, uint32_t *region, BOOL changed __attribute__((unused))) {
+        calls++;
+        uint32_t reported[6] = {width, height, 0, 32, client[4], client[5]};
+        memcpy(region, reported, sizeof(reported));
+        return validRegion(region);
+    };
+    if (!refreshGeometry(&cache, request, 1.0, readRegion)) return NO;
+    request[0] = 808; request[1] = 484; request[4] = 800; request[5] = 450;
+    if (!refreshGeometry(&cache, request, 1.01, readRegion) || cache.region[0] != 960) return NO;
+    width = 800; height = 482;
+    if (!refreshGeometry(&cache, request, 1.02, readRegion) || calls != 2) return NO;
+    if (!refreshGeometry(&cache, request, 1.27, readRegion) || cache.region[0] != width || cache.region[1] != height) return NO;
+    width = 700;
+    return !refreshGeometry(&cache, request, 1.53, readRegion) && !refreshGeometry(&cache, request, 1.54, readRegion) && calls == 4;
+}
+
 static BOOL sendFrame(int fd, CVPixelBufferRef frame, const uint32_t r[6], NSMutableData *scratch) {
     uint32_t count = 0;
     if (!frame || CVPixelBufferGetWidth(frame) != r[0] || CVPixelBufferGetHeight(frame) != r[1]
@@ -147,7 +188,7 @@ BOOL VerifyCaptureFramePacking(void) {
     uint32_t region[6] = {5, 4, 1, 1, 3, 2}, invalid[6] = {5, 4, 4, 1, 3, 2};
     uint32_t size = 0, received[6] = {0};
     NSMutableData *scratch = [NSMutableData data];
-    BOOL ok = validRegion(region) && !validRegion(invalid)
+    BOOL ok = verifyGeometryRefresh() && validRegion(region) && !validRegion(invalid)
         && sendFrame(sockets[0], frame, region, scratch)
         && transfer(sockets[1], &size, sizeof(size), NO) && CFSwapInt32LittleToHost(size) == sizeof(received)
         && transfer(sockets[1], received, sizeof(received), NO)
@@ -199,24 +240,24 @@ static void serve(int fd, NSString *token, SCWindow *window, BOOL diagnostics) {
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
     WindowStream *stream = nil;
     NSMutableData *scratch = [NSMutableData data];
-    uint32_t w = 0, h = 0, request[10], previous[10] = {0}, lastLogged[10] = {0}, r[6] = {0};
+    uint32_t w = 0, h = 0, request[10];
+    GeometryCache geometry = {0};
+    uint32_t *r = geometry.region;
+    RegionReader readRegion = ^BOOL(const uint32_t *client, uint32_t *region, BOOL changed) {
+        return nativeRegion(window.windowID, client, region, diagnostics && changed);
+    };
     while (transfer(fd, request, sizeof(request), NO)) {
         @autoreleasepool {
             for (int i = 0; i < 10; i++) request[i] = CFSwapInt32LittleToHost(request[i]);
             if (!validRegion(request)) break;
-            if (memcmp(previous, request, sizeof(previous))) {
-                BOOL describe = diagnostics && memcmp(lastLogged, request, sizeof(lastLogged));
-                if (describe) memcpy(lastLogged, request, sizeof(lastLogged));
-                if (!nativeRegion(window.windowID, request, r, describe)) {
-                    uint32_t empty = 0; // WindowServer can trail a Win32 resize by a frame.
-                    if (!transfer(fd, &empty, sizeof(empty), YES)) break;
-                    continue;
-                }
-                memcpy(previous, request, sizeof(previous));
-                if (diagnostics) fprintf(stderr, "Native surface %ux%u, crop %u,%u %ux%u, Wine client %d,%d, desktop %ux%u.\n",
-                    r[0], r[1], r[2], r[3], r[4], r[5], (int32_t)request[6], (int32_t)request[7], request[8], request[9]);
+            if (!refreshGeometry(&geometry, request, NSProcessInfo.processInfo.systemUptime, readRegion)) {
+                uint32_t empty = 0;
+                if (!transfer(fd, &empty, sizeof(empty), YES)) break;
+                continue;
             }
             if (r[0] != w || r[1] != h) {
+                if (diagnostics) fprintf(stderr, "Native surface %ux%u, crop %u,%u %ux%u, Wine client %d,%d, desktop %ux%u.\n",
+                    r[0], r[1], r[2], r[3], r[4], r[5], (int32_t)request[6], (int32_t)request[7], request[8], request[9]);
                 [stream close];
                 w = r[0]; h = r[1];
                 stream = [[WindowStream alloc] initWithWindow:window width:w height:h diagnostics:diagnostics];

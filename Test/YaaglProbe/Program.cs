@@ -83,7 +83,7 @@ internal static class Program
             if (state != Color.Lime || Math.Abs(e.X - 230) > 3 || Math.Abs(e.Y - 160) > 3) return;
             form.Location = new System.Drawing.Point(140, 100);
             form.ClientSize = new Size(960, 540);
-            state = Color.Blue;
+            state = Color.Red;
             form.Invalidate();
         };
         using var timer = new System.Windows.Forms.Timer { Interval = 180000 };
@@ -122,8 +122,11 @@ internal static class Program
         Thread.Sleep(60);
         EnsureForeground();
         input.Mouse.LeftButtonClick();
-        WaitForColor(0, 960, 540);
-        Console.WriteLine($"PASS {mode}: process discovery, BGR, client bounds, key, click, move and resize.");
+        WaitForColor(2, 960, 540);
+        // 保持客户区原点，缩小后再还原，让四角校验能发现宿主仍在使用旧的原生窗口大小。
+        ResizeAtSameOrigin(800, 450);
+        ResizeAtSameOrigin(960, 540);
+        Console.WriteLine($"PASS {mode}: process discovery, BGR, client bounds, key, click, move, grow and same-origin shrink.");
         // 只测量读取一张已提交帧的开销；游戏渲染、输入响应和识别耗时另计。
         if (mode == CaptureModes.MacWindow)
         {
@@ -146,6 +149,19 @@ internal static class Program
             if ((nint)User32.GetForegroundWindow() != hwnd) throw new InvalidOperationException("Fixture lost focus.");
         }
 
+        void ResizeAtSameOrigin(int width, int height)
+        {
+            POINT before = default, after = default;
+            if (!User32.ClientToScreen(hwnd, ref before) || !User32.GetWindowRect(hwnd, out var outer)
+                || !User32.GetClientRect(hwnd, out var client)
+                || !User32.SetWindowPos(hwnd, default, 0, 0, outer.Width + width - client.Width,
+                    outer.Height + height - client.Height, User32.SetWindowPosFlags.SWP_NOMOVE | User32.SetWindowPosFlags.SWP_NOZORDER))
+                throw new InvalidOperationException("Could not resize the fixture in place.");
+            WaitForColor(2, width, height);
+            if (!User32.ClientToScreen(hwnd, ref after) || after.X != before.X || after.Y != before.Y)
+                throw new InvalidDataException("The fixture moved during the in-place resize.");
+        }
+
         void WaitForColor(int channel, int width, int height)
         {
             bool Matches(Vec3b pixel, int dominant) => pixel[dominant] > 235 &&
@@ -166,6 +182,8 @@ internal static class Program
                     frame.Frame.Type() == MatType.CV_8UC3 && Matches(frame.Frame.At<Vec3b>(100, 100), channel) &&
                     Matches(frame.Frame.At<Vec3b>(10, 8), 0) && Matches(frame.Frame.At<Vec3b>(10, 37), 0) &&
                     Matches(frame.Frame.At<Vec3b>(10, 44), channel) &&
+                    Matches(frame.Frame.At<Vec3b>(10, width - 9), channel) &&
+                    Matches(frame.Frame.At<Vec3b>(height - 9, 8), channel) &&
                     Matches(frame.Frame.At<Vec3b>(frame.Frame.Height - 9, width - 9), 1))
                 {
                     POINT at = default;
