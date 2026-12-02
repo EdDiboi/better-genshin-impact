@@ -1,0 +1,162 @@
+name: YAAGL Wine RetinaMode hardware fixture
+on:
+  push:
+    branches: [test/yaagl-retina-wine11]
+permissions:
+  contents: read
+jobs:
+  retina:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a40882a235dda3fd113246b6720b3dd92d469e15
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.404
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build the unchanged release app and fixture
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = a40882a235dda3fd113246b6720b3dd92d469e15
+          package="$RUNNER_TEMP/BetterGI for YAAGL"
+          Platforms/YAAGL/build-payload.sh "$package"
+          Platforms/YAAGL/build-host.sh "$package"
+          codesign --verify --strict "$package/BetterGI for YAAGL.app"
+      - name: Measure the hosted display and Metal device
+        run: |
+          set -euo pipefail
+          sw_vers
+          test "$(uname -m)" = arm64
+          cat > "$RUNNER_TEMP/display.swift" <<'SWIFT'
+          import AppKit
+          import CoreGraphics
+          import Metal
+          let id = CGMainDisplayID()
+          let bounds = CGDisplayBounds(id)
+          guard let gpu = MTLCreateSystemDefaultDevice(), let mode = CGDisplayCopyDisplayMode(id),
+            let screen = NSScreen.screens.first(where: {
+              ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id
+            }) else { fatalError("No display or Metal device") }
+          print("Metal GPU: \(gpu.name)")
+          print("Display: \(Int(bounds.width))x\(Int(bounds.height)) WindowServer points, \(mode.pixelWidth)x\(mode.pixelHeight) mode pixels, AppKit backing scale \(screen.backingScaleFactor)x.")
+          SWIFT
+          xcrun swift "$RUNNER_TEMP/display.swift" | tee "$RUNNER_TEMP/display.log"
+      - name: Install YAAGL's pinned Wine runtime
+        id: wine
+        if: runner.arch == 'ARM64'
+        run: |
+          root="$RUNNER_TEMP/yaagl-test"
+          mkdir -p "$root/wineprefix"
+          curl -fLsS --retry 3 https://github.com/yaagl/anime-game-wine/releases/download/wine-11.0-signed/wine-devel-11.0-osx64-signed.tar.xz -o "$root/wine.tar.xz"
+          (cd "$root" && echo '4ebba536115e937c3826fa5808dbed50cd5e91c8454999b54cbe0cd2a43d8b4c  wine.tar.xz' | shasum -a 256 -c - && tar -xf wine.tar.xz)
+          rm "$root/wine.tar.xz"
+          loader="$root/wine/bin/wine64"
+          if [[ ! -x "$loader" ]]; then loader="$root/wine/bin/wine"; fi
+          export WINEPREFIX="$root/wineprefix" WINEESYNC=1
+          # This self-contained .NET payload needs neither the interactive Mono nor Gecko installer.
+          WINEDLLOVERRIDES='mscoree,mshtml=' "$loader" wineboot -i
+          # YAAGL installs DXMT separately from Wine when it launches Genshin. Reproduce
+          # that renderer in the disposable fixture runtime without needing a game installation.
+          rev=654f547ffab4e0c395ee368aad52bb4586b04576
+          curl -fLsS --retry 3 "https://github.com/yaagl/anime-game-wine/releases/download/dxmt-654f547/dxmt-$rev.zip" -o "$root/dxmt.zip"
+          (cd "$root" && echo 'fbc0721fb72ebafd2bad0dbdd3d13a52056fd10c4a9a699cee2689363823255b  dxmt.zip' | shasum -a 256 -c -)
+          mkdir "$root/dxmt"
+          unzip -p "$root/dxmt.zip" "dxmt-$rev.tar.gz" | tar -xzf - --strip-components=1 -C "$root/dxmt"
+          for dll in d3d10core.dll d3d11.dll dxgi.dll winemetal.dll; do
+            cp -f "$root/dxmt/x86_64-windows/$dll" "$root/wine/lib/wine/x86_64-windows/$dll"
+          done
+          cp -f "$root/dxmt/x86_64-unix/winemetal.so" "$root/wine/lib/wine/x86_64-unix/"
+          cp -f "$root/dxmt/x86_64-windows/winemetal.dll" "$WINEPREFIX/drive_c/windows/system32/"
+          echo "WINEPREFIX=$WINEPREFIX" >> "$GITHUB_ENV"
+          echo "WINEESYNC=1" >> "$GITHUB_ENV"
+          echo "YAAGL_WINE=$loader" >> "$GITHUB_ENV"
+      - name: Verify Direct3D and DXMT before opening the Retina session
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI"
+          "$YAAGL_WINE" YaaglProbe.exe --d3d 2>&1 | tee "$RUNNER_TEMP/retina-d3d.log"
+      - name: Set Wine RetinaMode and run the unmodified capture and input fixture
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/yaagl-test"
+          if [[ "$RUNNER_ENVIRONMENT" != github-hosted || "$WINEPREFIX" != "$root/wineprefix" || -L "$WINEPREFIX" ]]; then
+            echo 'Expected the disposable Wine prefix on the hosted runner.'
+            exit 1
+          fi
+          key='HKCU\Software\Wine\Mac Driver'
+          "$YAAGL_WINE" reg add "$key" /v RetinaMode /t REG_SZ /d y /f
+          "$YAAGL_WINE" reg query "$key" /v RetinaMode > "$RUNNER_TEMP/retina.raw"
+          python3 - "$RUNNER_TEMP/retina.raw" <<'PYTHON' | tee "$RUNNER_TEMP/retina-registry.log"
+          from pathlib import Path
+          import sys
+          data = Path(sys.argv[1]).read_bytes()
+          print(data.decode('utf-16-le' if b'\x00' in data else 'utf-8', errors='replace'))
+          PYTHON
+          grep -Eq 'RetinaMode[[:space:]]+REG_SZ[[:space:]]+y' "$RUNNER_TEMP/retina-registry.log"
+          # Wine can keep a retired input desktop after the previous GUI probes close.
+          # Begin a fresh session and keep a normal GUI client open, as YAAGL does with the running game.
+          python3 - "$(dirname "$YAAGL_WINE")/wineserver" <<'PYTHON'
+          import subprocess
+          import sys
+          server = sys.argv[1]
+          try:
+              subprocess.run([server, "-w"], timeout=60, check=True)
+          except subprocess.TimeoutExpired:
+              print("Stopping the disposable fixture server after waiting 60 s.", flush=True)
+              subprocess.run([server, "-k"], timeout=15, check=True)
+              subprocess.run([server, "-w"], timeout=45, check=True)
+          PYTHON
+          cd "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI"
+          "$YAAGL_WINE" notepad.exe > "$RUNNER_TEMP/BetterGI-desktop-anchor.log" 2>&1 &
+          anchor=$!
+          trap 'kill "$anchor" 2>/dev/null || true' EXIT
+          "$YAAGL_WINE" YaaglProbe.exe --wait-anchor
+          kill -0 "$anchor"
+
+          fixture=--self-test-d3d
+          log="$RUNNER_TEMP/BetterGI-fixture.log"
+          status=0
+          "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI for YAAGL.app/Contents/MacOS/BetterGIHost" "$fixture" "$root" > "$log" 2>&1 || status=$?
+          cat "$log"
+          cat "$RUNNER_TEMP/display.log"
+          if [[ "$status" == 77 ]]; then
+            echo 'ScreenCaptureKit fixture skipped: runner lacks Screen Recording consent.' >> "$GITHUB_STEP_SUMMARY"
+            exit 77
+          fi
+          if [[ "$status" != 0 ]]; then exit "$status"; fi
+          kill -0 "$anchor"
+          "$YAAGL_WINE" YaaglProbe.exe --wait-anchor
+          grep -Fq 'PASS MacWindow: process discovery, BGR, client bounds, key, click, move, grow and same-origin shrink.' "$log"
+          grep -Fq 'PASS WPF capture-test window and MacWindow preview.' "$log"
+      - name: Record the hardware result
+        if: always()
+        run: |
+          python3 - <<'PYTHON'
+          import os
+          from pathlib import Path
+          root = Path(os.environ['RUNNER_TEMP'])
+          names = ('display.log','retina-registry.log','retina-d3d.log','BetterGI-fixture.log')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+              for name in names:
+                  if (root/name).exists():
+                      lines = (root/name).read_text(errors='replace').splitlines()
+                      if name in ('retina-d3d.log','BetterGI-fixture.log'):
+                          lines = [line for line in lines if any(s in line for s in ('PASS','WindowServer','Native surface','First ScreenCaptureKit','Expected channel','Win32','DXMT','Metal'))]
+                      print('###', name, '\n\n```text\n' + '\n'.join(lines[:70]) + '\n```\n', file=out)
+          PYTHON
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: retina-hardware-measurements
+          path: |
+            ${{ runner.temp }}/display.log
+            ${{ runner.temp }}/retina-registry.log
+            ${{ runner.temp }}/retina-d3d.log
+            ${{ runner.temp }}/BetterGI-fixture.log
+            ${{ runner.temp }}/BetterGI-desktop-anchor.log
+            ${{ runner.temp }}/yaagl-test/wineprefix/drive_c/users/**/BetterGI-synthetic-fixture.png
+          if-no-files-found: ignore
