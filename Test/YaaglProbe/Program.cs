@@ -8,6 +8,7 @@ using BetterGenshinImpact.GameTask;
 using Fischless.GameCapture;
 using BetterGenshinImpact.Core.Input.Backends.Win32;
 using BetterGenshinImpact.Helpers;
+using BetterGenshinImpact.Platform.Wine;
 using Microsoft.ClearScript.V8;
 using Microsoft.Extensions.Logging.Abstractions;
 using OpenCvSharp;
@@ -32,6 +33,7 @@ internal static class Program
             Console.OutputEncoding = System.Text.Encoding.UTF8;
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+            if (args is ["--verify"] or ["--models"]) WinePlatformAddon.ConfigureYaaglOpenCv();
             switch (args.SingleOrDefault())
             {
                 case "--wait-anchor": RuntimeFixture.WaitForDesktopAnchor(); break;

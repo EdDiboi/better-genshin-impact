@@ -29,6 +29,8 @@ internal static class LayoutFixture
         var app = new App();
         app.InitializeComponent();
         WinePlatformAddon.ApplyApplicationConfig();
+        if (WinePlatformAddon.IsRunningOnWine && OpenCvSharp.Cv2.GetNumThreads() != 1)
+            throw new InvalidDataException("YAAGL startup did not select single-threaded OpenCV.");
         if (app.TryFindResource("TextThemeFontFamily") is not System.Windows.Media.FontFamily font)
             throw new InvalidDataException("App.xaml did not load the packaged font resource.");
         if (WinePlatformAddon.IsRunningOnWine && !Equals(app.FindResource("ContentControlThemeFontFamily"), font))
