@@ -197,6 +197,14 @@ public partial class HomePageViewModel : ViewModel, IDisposable
         }
 
 
+        // 配套程序决定可用的窗口捕获方式；已有配置也要能在两种环境之间切换。
+        bool macCapture = Fischless.GameCapture.MacOS.MacWindowCapture.IsAvailable;
+        _modeNames = _modeNames.Where(x => macCapture
+            ? x.EnumName is nameof(CaptureModes.MacWindow) or nameof(CaptureModes.BitBlt)
+            : x.EnumName != nameof(CaptureModes.MacWindow)).ToList();
+        if (!_modeNames.Any(x => x.EnumName == Config.CaptureMode))
+            Config.CaptureMode = macCapture ? nameof(CaptureModes.MacWindow) : nameof(CaptureModes.BitBlt);
+
         // WindowsGraphicsCapture 只支持 Win10 18362 及以上的版本 (Windows 10 version 1903 or later)
         // https://github.com/babalae/better-genshin-impact/issues/394
         if (!OsVersionHelper.IsWindows10_1903_OrGreater)

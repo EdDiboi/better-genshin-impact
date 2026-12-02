@@ -1,0 +1,61 @@
+name: BetterGI for YAAGL
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/yaagl-macos]
+  pull_request:
+    paths:
+      - 'Platforms/YAAGL/**'
+      - 'Test/YaaglProbe/**'
+      - 'Fischless.GameCapture/**'
+      - '.github/workflows/yaagl-macos.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.404
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build both apphosts and recognition assets
+        run: |
+          test "$(uname -m)" = arm64
+          Platforms/YAAGL/build-payload.sh "$RUNNER_TEMP/BetterGI for YAAGL"
+          Platforms/YAAGL/build-host.sh "$RUNNER_TEMP/BetterGI for YAAGL"
+          cp Platforms/YAAGL/README.md "$RUNNER_TEMP/BetterGI for YAAGL/README.md"
+          ditto -c -k --keepParent "$RUNNER_TEMP/BetterGI for YAAGL" "$RUNNER_TEMP/BetterGI-YAAGL-arm64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BetterGI-YAAGL-arm64
+          path: ${{ runner.temp }}/BetterGI-YAAGL-arm64.zip
+          compression-level: 0
+      - name: Run the installed payload in YAAGL's pinned Wine runtime
+        run: |
+          root="$RUNNER_TEMP/yaagl-test"
+          mkdir -p "$root/wineprefix"
+          curl -fLsS --retry 3 https://github.com/yaagl/anime-game-wine/releases/download/wine-11.0-signed/wine-devel-11.0-osx64-signed.tar.xz -o "$root/wine.tar.xz"
+          (cd "$root" && echo '4ebba536115e937c3826fa5808dbed50cd5e91c8454999b54cbe0cd2a43d8b4c  wine.tar.xz' | shasum -a 256 -c - && tar -xf wine.tar.xz)
+          loader="$root/wine/bin/wine64"
+          if [[ ! -x "$loader" ]]; then loader="$root/wine/bin/wine"; fi
+          export WINEPREFIX="$root/wineprefix" WINEESYNC=1
+          "$loader" wineboot -u
+          cd "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI"
+          "$loader" YaaglProbe.exe --models
+          # Screen Recording permission belongs to the host; keep a distinct result when unavailable.
+          set +e
+          "../BetterGI for YAAGL.app/Contents/MacOS/BetterGIHost" --self-test "$root"
+          result=$?
+          set -e
+          if [[ "$result" == 77 ]]; then
+            echo 'ScreenCaptureKit fixture skipped: runner lacks Screen Recording consent.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            exit "$result"
+          fi

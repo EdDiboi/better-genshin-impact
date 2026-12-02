@@ -1,4 +1,4 @@
-﻿namespace Fischless.GameCapture;
+namespace Fischless.GameCapture;
 
 public class GameCaptureFactory
 {
@@ -11,6 +11,7 @@ public class GameCaptureFactory
     {
         return mode switch
         {
+            CaptureModes.MacWindow => new MacOS.MacWindowCapture(),
             CaptureModes.BitBlt => new BitBlt.BitBltCapture(),
             CaptureModes.DwmGetDxSharedSurface => new DwmSharedSurface.SharedSurfaceCapture(),
             CaptureModes.WindowsGraphicsCapture => new Graphics.GraphicsCapture(),

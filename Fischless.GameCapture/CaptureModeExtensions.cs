@@ -1,9 +1,10 @@
-﻿namespace Fischless.GameCapture;
+namespace Fischless.GameCapture;
 
 public static class CaptureModeExtensions
 {
     public static CaptureModes ToCaptureMode(this string modeName)
     {
-        return (CaptureModes)Enum.Parse(typeof(CaptureModes), modeName);
+        var mode = Enum.Parse<CaptureModes>(modeName);
+        return mode == CaptureModes.MacWindow && !MacOS.MacWindowCapture.IsAvailable ? CaptureModes.BitBlt : mode;
     }
 }
