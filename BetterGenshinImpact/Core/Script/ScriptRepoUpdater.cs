@@ -61,6 +61,9 @@ public partial class ScriptRepoUpdater : Singleton<ScriptRepoUpdater>
     /// </summary>
     private readonly SemaphoreSlim _repoWriteLock = new(1, 1);
 
+    /// <summary>确认框关闭时主窗体会再次激活，避免在本次订阅完成前重复处理剪贴板。</summary>
+    private int _clipboardImportInProgress;
+
     /// <summary>
     /// 指示后台自动更新是否正在进行。
     /// Dialog 可据此禁用手动操作按钮并显示进度提示。
@@ -2152,6 +2155,11 @@ public partial class ScriptRepoUpdater : Singleton<ScriptRepoUpdater>
 
     public async Task ImportScriptFromClipboard(string clipboardText)
     {
+        if (!IsScriptImportUri(clipboardText) || Interlocked.CompareExchange(ref _clipboardImportInProgress, 1, 0) != 0)
+        {
+            return;
+        }
+
         // 获取剪切板内容
         try
         {
@@ -2162,12 +2170,20 @@ public partial class ScriptRepoUpdater : Singleton<ScriptRepoUpdater>
             // 剪切板内容可能获取会失败
             Console.WriteLine(e);
         }
+        finally
+        {
+            Volatile.Write(ref _clipboardImportInProgress, 0);
+        }
     }
+
+    /// <summary>识别来自剪贴板或仓库页面的脚本订阅链接。</summary>
+    private static bool IsScriptImportUri(string uri) =>
+        !string.IsNullOrEmpty(uri) && uri.TrimStart().StartsWith("bettergi://script?import=", StringComparison.OrdinalIgnoreCase);
 
     public async Task ImportScriptFromUri(string uri, bool formClipboard)
     {
         // 检查剪切板内容是否符合特定的URL格式
-        if (!string.IsNullOrEmpty(uri) && uri.Trim().ToLower().StartsWith("bettergi://script?import="))
+        if (IsScriptImportUri(uri))
         {
             Debug.WriteLine($"脚本订购内容：{uri}");
             // 执行相关操作
