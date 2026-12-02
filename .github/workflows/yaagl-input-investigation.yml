@@ -90,6 +90,45 @@ jobs:
             fi
           done
           exit "$result"
+      - name: Verify a fresh Wine server with a persistent GUI client and no native click
+        if: ${{ !cancelled() && steps.wine.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/yaagl-test"
+          if [[ "$RUNNER_ENVIRONMENT" != github-hosted || "$WINEPREFIX" != "$root/wineprefix" || -L "$WINEPREFIX" ]]; then
+            echo 'Unexpected prefix or runner for the isolated lifecycle test.'
+            exit 1
+          fi
+          server="$(dirname "$YAAGL_WINE")/wineserver"
+          python3 - "$server" <<'PYTHON' | tee "$RUNNER_TEMP/desktop-lifecycle.log"
+          import subprocess
+          import sys
+          server = sys.argv[1]
+          try:
+              subprocess.run([server, "-w"], timeout=60, check=True)
+              print("Previous fixture wineserver exited naturally.")
+          except subprocess.TimeoutExpired:
+              print("The previous wineserver remained after 60 s. Stopping only the disposable test prefix.", flush=True)
+              subprocess.run(["ps", "-Ao", "pid,ppid,comm"], check=True)
+              subprocess.run([server, "-k"], timeout=15, check=True)
+              subprocess.run([server, "-w"], timeout=45, check=True)
+              print("The disposable wineserver stopped before the fresh session.")
+          PYTHON
+          cd "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI"
+          "$YAAGL_WINE" notepad.exe > "$RUNNER_TEMP/desktop-anchor.log" 2>&1 &
+          anchor=$!
+          trap 'kill "$anchor" 2>/dev/null || true' EXIT
+          "$YAAGL_WINE" YaaglProbe.exe --wait-anchor | tee -a "$RUNNER_TEMP/desktop-lifecycle.log"
+          kill -0 "$anchor"
+          host="$RUNNER_TEMP/BetterGI for YAAGL/BetterGI for YAAGL.app/Contents/MacOS/BetterGIHost"
+          status=0
+          BETTERGI_QA_POST_FIXTURE_CLICK=0 "$host" --self-test-d3d "$root" > "$RUNNER_TEMP/persistent.log" 2>&1 || status=$?
+          kill -0 "$anchor"
+          "$YAAGL_WINE" YaaglProbe.exe --wait-anchor | tee -a "$RUNNER_TEMP/desktop-lifecycle.log"
+          grep -E 'QA (before|after) F8|Desktop object identity|Window station|PASS MacWindow|SendInput accepted|Wine exited' "$RUNNER_TEMP/persistent.log" || true
+          echo "Fresh Wine server and persistent normal GUI, no native click, host status $status" >> "$GITHUB_STEP_SUMMARY"
+          grep -q 'PASS MacWindow: process discovery, BGR, client bounds, key, click, move, grow and same-origin shrink' "$RUNNER_TEMP/persistent.log"
+          exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -97,4 +136,7 @@ jobs:
           path: |
             ${{ runner.temp }}/cold.log
             ${{ runner.temp }}/foreground-click.log
+            ${{ runner.temp }}/desktop-lifecycle.log
+            ${{ runner.temp }}/desktop-anchor.log
+            ${{ runner.temp }}/persistent.log
           if-no-files-found: ignore

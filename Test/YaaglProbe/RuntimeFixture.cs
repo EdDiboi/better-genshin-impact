@@ -14,6 +14,22 @@ namespace YaaglProbe;
 /// <summary>使用与首页相同的 Win32 附着流程，不读取或改写用户已有的设置。</summary>
 internal static class RuntimeFixture
 {
+    /// <summary>确认独立的普通 GUI 程序已在临时测试前缀中显示窗口，防止桌面进入无人使用的空档。</summary>
+    public static void WaitForDesktopAnchor()
+    {
+        HWND window = default;
+        bool ready = SpinWait.SpinUntil(() =>
+        {
+            window = User32.FindWindow("Notepad", null);
+            if (window.IsNull || !User32.IsWindowVisible(window)) return false;
+            User32.GetWindowThreadProcessId(window, out var pid);
+            using var owner = System.Diagnostics.Process.GetProcessById((int)pid);
+            return owner.ProcessName.Equals("notepad", StringComparison.OrdinalIgnoreCase);
+        }, TimeSpan.FromSeconds(35));
+        if (!ready) throw new InvalidOperationException("The independent Wine Notepad window did not appear.");
+        Console.WriteLine($"{DateTime.UtcNow:O} QA persistent Notepad HWND 0x{(nint)window:X} is visible.");
+    }
+
     /// <summary>输入失败时记录 Wine 内的窗口和桌面，帮助区分焦点变化与输入桌面不一致。</summary>
     public static void LogInputContext(HWND fixture, string stage = "after exception")
     {
