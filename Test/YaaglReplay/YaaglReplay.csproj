@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ApplicationManifest>../../Platforms/YAAGL/windows.manifest</ApplicationManifest>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.runner.utility" Version="2.5.3" />
+    <ProjectReference Include="../BetterGenshinImpact.UnitTest/BetterGenshinImpact.UnitTest.csproj"/>
+  </ItemGroup>
+  <!-- The test SDK resolves both RID-specific and portable copies of the referenced WPF apphost metadata.
+       This executable loads BetterGI.dll using YaaglReplay's own dependency and runtime manifests. -->
+  <Target Name="ExcludeUnusedApplicationManifests" AfterTargets="ComputeFilesToPublish" BeforeTargets="_HandleFileConflictsForPublish">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.RelativePath)' == 'BetterGI.deps.json' Or '%(ResolvedFileToPublish.RelativePath)' == 'BetterGI.runtimeconfig.json'" />
+    </ItemGroup>
+  </Target>
+</Project>

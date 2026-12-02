@@ -7,7 +7,7 @@ out=$(cd "$out" && pwd)
 cd "$src/../.."
 # Publishing the probe also publishes its BetterGI project reference, with both apphosts and assets.
 dotnet publish Test/YaaglProbe/YaaglProbe.csproj -c Release -r win-x64 --self-contained true \
-  -p:Platform=x64 -p:EnableWindowsTargeting=true -o "$out/BetterGI"
+  -p:Platform=x64 -p:YaaglBuild=true -p:EnableWindowsTargeting=true -o "$out/BetterGI"
 for file in BetterGI.exe BetterGI.dll BetterGI.runtimeconfig.json YaaglProbe.exe Assets/Model/Domain/bgi_tree.onnx; do
   test -s "$out/BetterGI/$file"
 done

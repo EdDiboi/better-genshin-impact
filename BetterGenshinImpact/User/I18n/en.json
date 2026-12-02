@@ -793,6 +793,7 @@
   "推荐启用，不然会有一个大黑框。": "Recommended; otherwise a large black frame will appear.",
   "推荐和生存位相同，没有特殊需求无需配置": "Recommended to match the survival slot. Leave empty unless needed",
   "推荐开启以拾取路线中的掉落物、采集物": "Enable to pick up drops and gatherables along the route",
+  "请使用 BetterGI for YAAGL 安装包更新。": "Update using the BetterGI for YAAGL package.",
   "推荐选择 BitBlt，问题较少": "BitBlt is recommended for better compatibility",
   "推送内容加密密钥": "Push Encryption Key",
   "推送目标": "Push Targets",

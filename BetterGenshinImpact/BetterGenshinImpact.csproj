@@ -11,6 +11,7 @@
 		<UseWindowsForms>true</UseWindowsForms>
 		<LangVersion>14.0</LangVersion>
 		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+		<ApplicationManifest Condition="'$(YaaglBuild)' == 'true'">..\Platforms\YAAGL\windows.manifest</ApplicationManifest>
 		<ApplicationIcon>Resources\Images\logo.ico</ApplicationIcon>
 		<Platforms>x64</Platforms>
 		<DebugType>embedded</DebugType>
