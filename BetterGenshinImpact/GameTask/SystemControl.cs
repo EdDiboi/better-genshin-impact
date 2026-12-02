@@ -184,8 +184,9 @@ public class SystemControl
             {
                 try
                 {
-                    if (p.SessionId == currentSessionId)
-                        return p.MainWindowHandle;
+                    if (p.SessionId != currentSessionId) continue;
+                    var handle = p.MainWindowHandle;
+                    if (handle != 0) return handle;
                 }
                 catch (InvalidOperationException)
                 {
@@ -322,6 +323,12 @@ public class SystemControl
     /// <returns></returns>
     public static RECT GetCaptureRect(nint hWnd)
     {
+        // Wine 的 DWM 扩展边界可能为空；输入、遮罩和截图必须使用同一客户区原点。
+        POINT origin = default;
+        if (Fischless.GameCapture.MacOS.MacWindowCapture.IsAvailable
+            && User32.ClientToScreen(hWnd, ref origin) && User32.GetClientRect(hWnd, out var client))
+            return new RECT(origin.X, origin.Y, origin.X + client.Width, origin.Y + client.Height);
+
         var windowRect = GetWindowRect(hWnd);
         var gameScreenRect = GetGameScreenRect(hWnd);
         var left = windowRect.Left;

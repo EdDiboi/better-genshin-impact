@@ -1,9 +1,14 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 
 namespace Fischless.GameCapture;
 
 public enum CaptureModes
 {
+    /// <summary>macOS 配套程序提供的窗口捕获。</summary>
+    [Description("macOS ScreenCaptureKit")]
+    [DefaultValue(6)]
+    MacWindow = 6,
+
     [Description("BitBlt")]
     [DefaultValue(0)]
     BitBlt = 0,
