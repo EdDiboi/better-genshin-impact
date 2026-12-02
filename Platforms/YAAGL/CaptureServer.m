@@ -151,7 +151,31 @@ BOOL VerifyCaptureFramePacking(void) {
     return ok;
 }
 
-static void serve(int fd, NSString *token, SCWindow *window) {
+// Wine's Win32 outer bounds include virtual borders. WindowServer reports the actual
+// decorated window in display points. Map the Win32 client into that native surface.
+static BOOL nativeRegion(CGWindowID window, const uint32_t request[10], uint32_t region[6], BOOL describe) {
+    NSArray *info = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, window));
+    NSDictionary *bounds = info.firstObject[(__bridge NSString *)kCGWindowBounds];
+    CGRect frame, display = CGDisplayBounds(CGMainDisplayID());
+    if (!bounds || !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds, &frame)
+        || CGRectIsEmpty(frame) || CGRectIsEmpty(display) || !request[8] || !request[9]) return NO;
+    double sx = request[8] / display.size.width, sy = request[9] / display.size.height;
+    long width = lround(frame.size.width * sx), height = lround(frame.size.height * sy);
+    long left = (int32_t)request[6] - lround((frame.origin.x - display.origin.x) * sx);
+    long top = (int32_t)request[7] - lround((frame.origin.y - display.origin.y) * sy);
+    if (describe) fprintf(stderr, "WindowServer %.1f,%.1f %.1fx%.1f points; Win32 client %d,%d %ux%u; mapped crop %ld,%ld on %ldx%ld.\n",
+        frame.origin.x, frame.origin.y, frame.size.width, frame.size.height, (int32_t)request[6], (int32_t)request[7],
+        request[4], request[5], left, top, width, height);
+    if (width < request[4] || height < request[5] || width > 8192 || height > 8192
+        || left < -1 || top < -1 || left + request[4] > width + 1 || top + request[5] > height + 1) return NO;
+    region[0] = (uint32_t)width; region[1] = (uint32_t)height;
+    region[2] = (uint32_t)MAX(0L, MIN(left, width - request[4]));
+    region[3] = (uint32_t)MAX(0L, MIN(top, height - request[5]));
+    region[4] = request[4]; region[5] = request[5];
+    return validRegion(region);
+}
+
+static void serve(int fd, NSString *token, SCWindow *window, BOOL diagnostics) {
     struct timeval timeout = {5, 0};
     int one = 1;
     setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
@@ -160,18 +184,30 @@ static void serve(int fd, NSString *token, SCWindow *window) {
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
     char supplied[32];
     if (!transfer(fd, supplied, sizeof(supplied), NO) || timingsafe_bcmp(supplied, token.UTF8String, 32)) return;
-    uint8_t ok = 1;
+    uint8_t ok = 2;
     if (!transfer(fd, &ok, 1, YES)) return;
     // An attached dispatcher can be idle while the game is in the background.
     timeout.tv_sec = 0;
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
     WindowStream *stream = nil;
     NSMutableData *scratch = [NSMutableData data];
-    uint32_t w = 0, h = 0, r[6];
-    while (transfer(fd, r, sizeof(r), NO)) {
+    uint32_t w = 0, h = 0, request[10], previous[10] = {0}, lastLogged[10] = {0}, r[6] = {0};
+    while (transfer(fd, request, sizeof(request), NO)) {
         @autoreleasepool {
-            for (int i = 0; i < 6; i++) r[i] = CFSwapInt32LittleToHost(r[i]);
-            if (!validRegion(r)) break;
+            for (int i = 0; i < 10; i++) request[i] = CFSwapInt32LittleToHost(request[i]);
+            if (!validRegion(request)) break;
+            if (memcmp(previous, request, sizeof(previous))) {
+                BOOL describe = diagnostics && memcmp(lastLogged, request, sizeof(lastLogged));
+                if (describe) memcpy(lastLogged, request, sizeof(lastLogged));
+                if (!nativeRegion(window.windowID, request, r, describe)) {
+                    uint32_t empty = 0; // WindowServer can trail a Win32 resize by a frame.
+                    if (!transfer(fd, &empty, sizeof(empty), YES)) break;
+                    continue;
+                }
+                memcpy(previous, request, sizeof(previous));
+                if (diagnostics) fprintf(stderr, "Native surface %ux%u, crop %u,%u %ux%u, Wine client %d,%d, desktop %ux%u.\n",
+                    r[0], r[1], r[2], r[3], r[4], r[5], (int32_t)request[6], (int32_t)request[7], request[8], request[9]);
+            }
             if (r[0] != w || r[1] != h) {
                 [stream close];
                 w = r[0]; h = r[1];
@@ -187,7 +223,7 @@ static void serve(int fd, NSString *token, SCWindow *window) {
     [stream close];
 }
 
-NSDictionary<NSString *, NSString *> *StartCaptureServer(SCWindow *window, NSError **error) {
+NSDictionary<NSString *, NSString *> *StartCaptureServer(SCWindow *window, BOOL diagnostics, NSError **error) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in addr = {.sin_len=sizeof(addr), .sin_family=AF_INET, .sin_addr.s_addr=htonl(INADDR_LOOPBACK)};
     socklen_t length = sizeof(addr);
@@ -207,7 +243,7 @@ NSDictionary<NSString *, NSString *> *StartCaptureServer(SCWindow *window, NSErr
             if (dispatch_semaphore_wait(slots, DISPATCH_TIME_NOW)) { close(peer); continue; }
             fcntl(peer, F_SETFD, FD_CLOEXEC);
             dispatch_async(queue, ^{
-                @autoreleasepool { serve(peer, token, window); }
+                @autoreleasepool { serve(peer, token, window, diagnostics); }
                 close(peer);
                 dispatch_semaphore_signal(slots);
             });

@@ -125,22 +125,45 @@ internal static class Program
             bool Matches(Vec3b pixel, int dominant) => pixel[dominant] > 235 &&
                 pixel[(dominant + 1) % 3] < 20 && pixel[(dominant + 2) % 3] < 20;
             var watch = Stopwatch.StartNew();
+            string observed = "no nonempty frame";
             while (watch.Elapsed < TimeSpan.FromSeconds(10))
             {
                 using var frame = capture.Capture();
+                if (frame != null && !frame.Frame.Empty())
+                {
+                    var mat = frame.Frame;
+                    if (mat.Type() == MatType.CV_8UC3 && mat.Width > 100 && mat.Height > 100)
+                        observed = $"{mat.Width}x{mat.Height}, BGR center={mat.At<Vec3b>(100,100)}, top marker={mat.At<Vec3b>(10,8)}, bottom marker={mat.At<Vec3b>(mat.Height-9,mat.Width-9)}";
+                    else observed = $"{mat.Width}x{mat.Height} {mat.Type()}";
+                }
                 if (frame != null && frame.Frame.Width == width && frame.Frame.Height == width * 9 / 16 &&
                     frame.Frame.Type() == MatType.CV_8UC3 && Matches(frame.Frame.At<Vec3b>(100, 100), channel) &&
-                    Matches(frame.Frame.At<Vec3b>(3, 3), 0) && Matches(frame.Frame.At<Vec3b>(frame.Frame.Height - 3, width - 3), 1))
+                    Matches(frame.Frame.At<Vec3b>(10, 8), 0) && Matches(frame.Frame.At<Vec3b>(10, 37), 0) &&
+                    Matches(frame.Frame.At<Vec3b>(10, 44), channel) &&
+                    Matches(frame.Frame.At<Vec3b>(frame.Frame.Height - 9, width - 9), 1))
                 {
                     POINT at = default;
                     if (!User32.ClientToScreen(hwnd, ref at)) throw new InvalidOperationException("Fixture disappeared.");
                     if (mode == CaptureModes.MacWindow && (frame.CaptureRect?.Left != at.X || frame.CaptureRect?.Top != at.Y))
                         throw new InvalidDataException("Incorrect frame origin.");
+                    Console.WriteLine($"PASS {mode} color channel {channel}, client {width}x{frame.Frame.Height} at {at.X},{at.Y}.");
                     return;
                 }
                 Thread.Sleep(35);
             }
-            throw new InvalidDataException($"Missing expected color channel {channel} at client width {width}.");
+            User32.GetWindowRect(hwnd, out var outer);
+            User32.GetClientRect(hwnd, out var client);
+            POINT origin = default;
+            User32.ClientToScreen(hwnd, ref origin);
+            using var diagnostic = capture.Capture();
+            if (diagnostic != null && !diagnostic.Frame.Empty())
+            {
+                var path = Path.Combine(Path.GetTempPath(), "BetterGI-synthetic-fixture.png");
+                diagnostic.Frame.SaveImage(path);
+                Console.Error.WriteLine($"Saved synthetic fixture frame to {path}");
+            }
+            throw new InvalidDataException($"Expected channel {channel} at width {width}, observed {observed}. " +
+                $"Win32 outer {outer.Left},{outer.Top} {outer.Width}x{outer.Height}, client {origin.X},{origin.Y} {client.Width}x{client.Height}.");
         }
     }
 

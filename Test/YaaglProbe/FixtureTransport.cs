@@ -29,8 +29,8 @@ internal static class FixtureTransport
             var supplied = new byte[32];
             stream.ReadExactly(supplied);
             if (Encoding.ASCII.GetString(supplied) != token) throw new InvalidDataException("Unexpected session token.");
-            stream.WriteByte(1);
-            var request = new byte[24];
+            stream.WriteByte(2);
+            var request = new byte[40];
             while (stream.Read(request, 0, 1) == 1)
             {
                 stream.ReadExactly(request.AsSpan(1));
@@ -41,7 +41,9 @@ internal static class FixtureTransport
                 POINT origin = default;
                 User32.ClientToScreen(hwnd, ref origin);
                 if (Field(0) != outer.Width || Field(1) != outer.Height || Field(2) + outer.Left != origin.X ||
-                    Field(3) + outer.Top != origin.Y || Field(4) != client.Width || Field(5) != client.Height)
+                    Field(3) + outer.Top != origin.Y || Field(4) != client.Width || Field(5) != client.Height ||
+                    Field(6) != origin.X || Field(7) != origin.Y || Field(8) != Screen.PrimaryScreen!.Bounds.Width ||
+                    Field(9) != Screen.PrimaryScreen.Bounds.Height)
                     throw new InvalidDataException("Capture request and visible fixture geometry disagree.");
                 using var bitmap = new Bitmap(client.Width, client.Height, PixelFormat.Format32bppArgb);
                 using (var graphics = Graphics.FromImage(bitmap))
