@@ -62,7 +62,20 @@ jobs:
           loader="$root/wine/bin/wine64"
           if [[ ! -x "$loader" ]]; then loader="$root/wine/bin/wine"; fi
           export WINEPREFIX="$root/wineprefix" WINEESYNC=1
-          "$loader" wineboot -u
+          # This self-contained .NET payload needs neither the interactive Mono nor Gecko installer.
+          WINEDLLOVERRIDES='mscoree,mshtml=' "$loader" wineboot -i
+          # YAAGL installs DXMT separately from Wine when it launches Genshin. Reproduce
+          # that renderer in the disposable fixture runtime without needing a game installation.
+          rev=654f547ffab4e0c395ee368aad52bb4586b04576
+          curl -fLsS --retry 3 "https://github.com/yaagl/anime-game-wine/releases/download/dxmt-654f547/dxmt-$rev.zip" -o "$root/dxmt.zip"
+          (cd "$root" && echo 'fbc0721fb72ebafd2bad0dbdd3d13a52056fd10c4a9a699cee2689363823255b  dxmt.zip' | shasum -a 256 -c -)
+          mkdir "$root/dxmt"
+          unzip -p "$root/dxmt.zip" "dxmt-$rev.tar.gz" | tar -xzf - --strip-components=1 -C "$root/dxmt"
+          for dll in d3d10core.dll d3d11.dll dxgi.dll winemetal.dll; do
+            cp -f "$root/dxmt/x86_64-windows/$dll" "$root/wine/lib/wine/x86_64-windows/$dll"
+          done
+          cp -f "$root/dxmt/x86_64-unix/winemetal.so" "$root/wine/lib/wine/x86_64-unix/"
+          cp -f "$root/dxmt/x86_64-windows/winemetal.dll" "$WINEPREFIX/drive_c/windows/system32/"
           echo "WINEPREFIX=$WINEPREFIX" >> "$GITHUB_ENV"
           echo "WINEESYNC=1" >> "$GITHUB_ENV"
           echo "YAAGL_WINE=$loader" >> "$GITHUB_ENV"
@@ -70,13 +83,26 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI"
           "$YAAGL_WINE" YaaglProbe.exe --models
+      - name: Identify the hosted Mac's Metal device
+        id: metal
+        if: ${{ !cancelled() && steps.wine.outcome == 'success' }}
+        run: |
+          device=$(xcrun swift -e 'import Metal; print(MTLCreateSystemDefaultDevice()?.name ?? "")')
+          if [[ -n "$device" ]]; then
+            echo "Metal device: $device"
+            echo 'present=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'D3D11 presentation test skipped: macOS reports no Metal device.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'present=false' >> "$GITHUB_OUTPUT"
+          fi
       - name: Present and read back a Direct3D 11 swap chain in YAAGL Wine
         id: graphics
-        if: ${{ !cancelled() && steps.wine.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.metal.outputs.present == 'true' }}
         run: |
           cd "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI"
           "$YAAGL_WINE" YaaglProbe.exe --d3d
       - name: Exercise ScreenCaptureKit on the host desktop
+        id: screen
         if: ${{ !cancelled() && steps.wine.outcome == 'success' }}
         run: |
           root="$RUNNER_TEMP/yaagl-test"
@@ -92,6 +118,13 @@ jobs:
           else
             exit "$result"
           fi
+      - name: Preserve synthetic fixture image on capture failure
+        if: ${{ !cancelled() && steps.screen.outcome == 'failure' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: capture-diagnostic-${{ matrix.runner }}
+          path: ${{ runner.temp }}/yaagl-test/wineprefix/drive_c/users/*/Temp/BetterGI-synthetic-fixture.png
+          if-no-files-found: ignore
       - name: Run upstream task replays in YAAGL Wine
         if: ${{ !cancelled() && steps.wine.outcome == 'success' }}
         run: Platforms/YAAGL/replay-tests.sh "$RUNNER_TEMP/replays" "$YAAGL_WINE"

@@ -121,8 +121,10 @@ static void attach(NSURL *root, NSURL *payload, int attempts) {
             }
             if (matches.count != 1) finish(1, testing ? @"Expected exactly one visible fixture window."
                 : @"Start Genshin Impact through YAAGL and leave exactly one game window visible, then reopen BetterGI.");
+            if (testing) fprintf(stderr, "Selected ScreenCaptureKit window %u, frame %s.\n", matches.firstObject.windowID,
+                                 NSStringFromRect(matches.firstObject.frame).UTF8String);
             NSError *serverError = nil;
-            NSDictionary *env = StartCaptureServer(matches.firstObject, &serverError);
+            NSDictionary *env = StartCaptureServer(matches.firstObject, testing, &serverError);
             if (!env) finish(1, serverError.localizedDescription);
             betterGI = launch(root, payload, testing ? @"YaaglProbe.exe" : @"BetterGI.exe",
                               testing ? @[@"--restart-probe"] : @[], env);

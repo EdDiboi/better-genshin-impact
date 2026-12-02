@@ -49,7 +49,7 @@ public sealed class MacWindowCapture : IGameCapture
             client.Connect(IPAddress.Loopback, port);
             var stream = client.GetStream();
             stream.Write(Encoding.ASCII.GetBytes(token));
-            if (stream.ReadByte() != 1)
+            if (stream.ReadByte() != 2)
                 throw new IOException("The macOS capture session rejected this connection.");
             return client;
         }
@@ -79,9 +79,11 @@ public sealed class MacWindowCapture : IGameCapture
             {
                 _client ??= Connect();
                 var stream = _client.GetStream();
-                Span<byte> request = stackalloc byte[24];
+                int screenWidth = User32.GetSystemMetrics(User32.SystemMetric.SM_CXSCREEN);
+                int screenHeight = User32.GetSystemMetrics(User32.SystemMetric.SM_CYSCREEN);
+                Span<byte> request = stackalloc byte[40];
                 int i = 0;
-                foreach (int value in (ReadOnlySpan<int>)[frame.Width, frame.Height, x, y, width, height])
+                foreach (int value in (ReadOnlySpan<int>)[frame.Width, frame.Height, x, y, width, height, origin.X, origin.Y, screenWidth, screenHeight])
                 {
                     BinaryPrimitives.WriteInt32LittleEndian(request[i..], value);
                     i += 4;
