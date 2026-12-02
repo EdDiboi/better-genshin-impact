@@ -7,6 +7,8 @@ on:
     paths:
       - 'Platforms/YAAGL/**'
       - 'Test/YaaglProbe/**'
+      - 'Test/YaaglReplay/**'
+      - 'BetterGenshinImpact/**'
       - 'Fischless.GameCapture/**'
       - '.github/workflows/yaagl-macos.yml'
 
@@ -15,7 +17,12 @@ permissions:
 
 jobs:
   package:
-    runs-on: macos-15
+    if: github.event_name != 'pull_request' || github.head_ref != 'feature/yaagl-macos' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
@@ -27,31 +34,44 @@ jobs:
           node-version: 22
       - name: Build both apphosts and recognition assets
         run: |
-          test "$(uname -m)" = arm64
+          sw_vers
           Platforms/YAAGL/build-payload.sh "$RUNNER_TEMP/BetterGI for YAAGL"
           Platforms/YAAGL/build-host.sh "$RUNNER_TEMP/BetterGI for YAAGL"
+          lipo -verify_arch arm64 "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI for YAAGL.app/Contents/MacOS/BetterGIHost"
           cp Platforms/YAAGL/README.md "$RUNNER_TEMP/BetterGI for YAAGL/README.md"
           ditto -c -k --keepParent "$RUNNER_TEMP/BetterGI for YAAGL" "$RUNNER_TEMP/BetterGI-YAAGL-arm64.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: BetterGI-YAAGL-arm64
+          name: BetterGI-YAAGL-arm64-${{ matrix.runner }}
           path: ${{ runner.temp }}/BetterGI-YAAGL-arm64.zip
           compression-level: 0
-      - name: Run the installed payload in YAAGL's pinned Wine runtime
+      - name: Install YAAGL's pinned Wine runtime
         run: |
           root="$RUNNER_TEMP/yaagl-test"
           mkdir -p "$root/wineprefix"
           curl -fLsS --retry 3 https://github.com/yaagl/anime-game-wine/releases/download/wine-11.0-signed/wine-devel-11.0-osx64-signed.tar.xz -o "$root/wine.tar.xz"
           (cd "$root" && echo '4ebba536115e937c3826fa5808dbed50cd5e91c8454999b54cbe0cd2a43d8b4c  wine.tar.xz' | shasum -a 256 -c - && tar -xf wine.tar.xz)
+          rm "$root/wine.tar.xz" "$RUNNER_TEMP/BetterGI-YAAGL-arm64.zip"
           loader="$root/wine/bin/wine64"
           if [[ ! -x "$loader" ]]; then loader="$root/wine/bin/wine"; fi
           export WINEPREFIX="$root/wineprefix" WINEESYNC=1
           "$loader" wineboot -u
+          echo "WINEPREFIX=$WINEPREFIX" >> "$GITHUB_ENV"
+          echo "WINEESYNC=1" >> "$GITHUB_ENV"
+          echo "YAAGL_WINE=$loader" >> "$GITHUB_ENV"
+      - name: Run packaged OCR, YOLO, Unicode and script engine checks
+        run: |
           cd "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI"
-          "$loader" YaaglProbe.exe --models
+          "$YAAGL_WINE" YaaglProbe.exe --models
+      - name: Exercise ScreenCaptureKit on the host desktop
+        run: |
+          root="$RUNNER_TEMP/yaagl-test"
+          if [[ "$(uname -m)" != arm64 ]]; then
+            HOST_ARCH=x86_64 Platforms/YAAGL/build-host.sh "$RUNNER_TEMP/BetterGI for YAAGL"
+          fi
           # Screen Recording permission belongs to the host; keep a distinct result when unavailable.
           set +e
-          "../BetterGI for YAAGL.app/Contents/MacOS/BetterGIHost" --self-test "$root"
+          "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI for YAAGL.app/Contents/MacOS/BetterGIHost" --self-test "$root"
           result=$?
           set -e
           if [[ "$result" == 77 ]]; then
@@ -59,3 +79,5 @@ jobs:
           else
             exit "$result"
           fi
+      - name: Run upstream task replays in YAAGL Wine
+        run: Platforms/YAAGL/replay-tests.sh "$RUNNER_TEMP/replays" "$YAAGL_WINE"

@@ -4,7 +4,7 @@ src=$(cd "$(dirname "$0")" && pwd)
 app="${1:?Usage: build-host.sh OUTPUT_FOLDER}/BetterGI for YAAGL.app"
 mkdir -p "$app/Contents/MacOS"
 cp "$src/Info.plist" "$app/Contents/"
-"${CC:-clang}" -arch arm64 -mmacosx-version-min=15.0 -fobjc-arc -fblocks -O2 -Wall -Wextra -Werror \
+"${CC:-clang}" -arch "${HOST_ARCH:-arm64}" -mmacosx-version-min=15.0 -fobjc-arc -fblocks -O2 -Wall -Wextra -Werror \
   -framework Cocoa -framework CoreGraphics -framework CoreVideo -framework CoreMedia \
   -framework CoreFoundation -framework ScreenCaptureKit "$src/main.m" "$src/CaptureServer.m" \
   -o "$app/Contents/MacOS/BetterGIHost"

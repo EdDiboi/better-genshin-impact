@@ -7,6 +7,7 @@ using BetterGenshinImpact.Core.Recognition.ONNX;
 using BetterGenshinImpact.GameTask;
 using Fischless.GameCapture;
 using Fischless.WindowsInput;
+using Microsoft.ClearScript.V8;
 using Microsoft.Extensions.Logging.Abstractions;
 using OpenCvSharp;
 using SixLabors.ImageSharp.PixelFormats;
@@ -32,7 +33,12 @@ internal static class Program
             switch (args.SingleOrDefault())
             {
                 case "--window": RunWindow(); break;
-                case "--verify": VerifyWindow(CaptureModes.MacWindow); VerifyModels(); break;
+                case "--verify":
+                    VerifyWindow(CaptureModes.MacWindow);
+                    VerifyPreview(CaptureModes.MacWindow);
+                    VerifyModels();
+                    break;
+                case "--wpf": VerifyPreview(CaptureModes.BitBlt); break;
                 case "--gdi": VerifyWindow(CaptureModes.BitBlt); break;
                 case "--transport": FixtureTransport.Verify(Title, () => VerifyWindow(CaptureModes.MacWindow)); break;
                 case "--models": VerifyModels(); break;
@@ -124,18 +130,61 @@ internal static class Program
         }
     }
 
+    /// <summary>通过 WPF 实际渲染循环检查产品的截图测试窗口已展示客户区图像。</summary>
+    private static void VerifyPreview(CaptureModes mode)
+    {
+        var hwnd = User32.FindWindow(null, Title);
+        if (hwnd.IsNull) throw new InvalidOperationException("Missing preview fixture.");
+        BetterGenshinImpact.Platform.Wine.WinePlatformAddon.ApplyApplicationConfig();
+        var app = new System.Windows.Application();
+        var window = new BetterGenshinImpact.View.CaptureTestWindow
+        {
+            Width = 180, Height = 120, Left = 0, Top = 0, ShowActivated = false
+        };
+        var image = (System.Windows.Controls.Image)window.FindName("DisplayCaptureResultImage");
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
+        var watch = Stopwatch.StartNew();
+        bool valid = false;
+        timer.Tick += (_, _) =>
+        {
+            if (image.Source is System.Windows.Media.Imaging.WriteableBitmap bitmap && bitmap.PixelHeight > 0)
+            {
+                User32.GetClientRect(hwnd, out var rect);
+                valid = bitmap.PixelWidth == rect.Width && bitmap.PixelHeight == rect.Height;
+            }
+            if (valid || watch.Elapsed > TimeSpan.FromSeconds(10)) window.Close();
+        };
+        window.StartCapture(hwnd.DangerousGetHandle(), mode);
+        timer.Start();
+        app.Run(window);
+        timer.Stop();
+        if (!valid) throw new InvalidDataException("WPF preview did not display a client-sized frame.");
+        Console.WriteLine($"PASS WPF capture-test window and {mode} preview.");
+    }
+
     /// <summary>通过产品的 OCR、YOLO 加载器和随包实机样例验证 CPU 后端。</summary>
     private static void VerifyModels()
     {
         var factory = new BgiOnnxSessionFactory(NullLogger<BgiOnnxFactory>.Instance, ResolvedInferenceRuntime.Cpu(2));
         using var ocr = new PpOcrV6Service(factory);
-        using var sample = new Mat(PaddleOcrService.PaddleOcrModelType.TestImagePath);
+        using var temp = new System.CodeDom.Compiler.TempFileCollection();
+        var unicodePath = Path.Combine(Path.GetTempPath(), $"原神-{Guid.NewGuid():N}.png");
+        temp.AddFile(unicodePath, false);
+        File.Copy(PaddleOcrService.PaddleOcrModelType.TestImagePath, unicodePath);
+        using var sample = new Mat(unicodePath);
+        if (sample.Empty()) throw new InvalidDataException("OpenCV could not open a Unicode asset path.");
+        Console.WriteLine("PASS OpenCV Unicode asset path.");
         var result = ocr.Ocr(sample);
-        if (string.IsNullOrWhiteSpace(result)) throw new InvalidDataException("Empty OCR result.");
+        if (!result.Contains("每日委托")) throw new InvalidDataException($"Missing daily commission text in OCR result: {result}");
         Console.WriteLine($"PASS OCR: {result}");
         using var tree = factory.CreateYoloPredictor(BgiOnnxModel.BgiTree);
         using var image = Image.Load<Rgb24>(InferenceTestImages.DomainTreePath);
         if (!tree.Detect(image).Any()) throw new InvalidDataException("No tree detected in the bundled sample.");
         Console.WriteLine("PASS YOLO: petrified tree detected.");
+        using var engine = new V8ScriptEngine(V8ScriptEngineFlags.UseCaseInsensitiveMemberBinding | V8ScriptEngineFlags.EnableTaskPromiseConversion);
+        engine.AddHostObject("fixture", new[] { 2, 3, 5 });
+        if (!Equals(engine.Evaluate("fixture[0] + fixture[1] + fixture[2]"), 10))
+            throw new InvalidDataException("ClearScript V8 could not read the .NET host object.");
+        Console.WriteLine("PASS ClearScript V8 and .NET host bindings.");
     }
 }
