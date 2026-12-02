@@ -88,7 +88,7 @@ Another 295 upstream cases passed under Linux Wine 10 with zero failures or skip
 
 To reproduce the upstream replay suite with a configured Wine runtime, set `WINEPREFIX` and run `Platforms/YAAGL/replay-tests.sh /absolute/new/test-build /absolute/path/to/wine` from the checkout. It builds a dedicated xUnit host and uses upstream tests, assertions and skip rules.
 
-If discovery fails, check the game title, the selected region/prefix, and whether another BetterGI instance is open. If only capture fails, recheck the companion's Screen Recording permission and the selected capture mode. After restarting the game, exit and reopen the companion to select the new native window.
+If discovery fails, check the game title, the selected region/prefix, and whether another BetterGI instance is open. If only capture fails, recheck the companion's Screen Recording permission and the selected capture mode. If the preview works but input fails, run the Direct3D fixture with the game still open. A rejected SendInput call reports the accepted event count and the Win32 error code. The fixture also reports its foreground window and the Wine desktops of the sender and target. Include those lines with the Wine version in a failure report. After restarting the game, exit and reopen the companion to select the new native window.
 
 ## Rebuild
 

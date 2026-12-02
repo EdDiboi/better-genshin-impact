@@ -13,6 +13,30 @@ namespace YaaglProbe;
 /// <summary>使用与首页相同的 Win32 附着流程，不读取或改写用户已有的设置。</summary>
 internal static class RuntimeFixture
 {
+    /// <summary>输入失败时记录 Wine 内的窗口和桌面，帮助区分焦点变化与输入桌面不一致。</summary>
+    public static void LogInputContext(HWND fixture)
+    {
+        try
+        {
+            var foreground = User32.GetForegroundWindow();
+            var targetThread = User32.GetWindowThreadProcessId(fixture, out var targetProcess);
+            var senderDesktop = User32.GetThreadDesktop(Kernel32.GetCurrentThreadId());
+            var targetDesktop = User32.GetThreadDesktop(targetThread);
+            var station = User32.GetProcessWindowStation();
+            using var inputDesktop = User32.OpenInputDesktop(0, false, 0);
+            Console.Error.WriteLine($"Wine input context: fixture 0x{(nint)fixture:X} (PID {targetProcess}, TID {targetThread}), foreground 0x{(nint)foreground:X}.");
+            Console.Error.WriteLine($"Window station {Name((nint)station)}, sender desktop {Name((nint)senderDesktop)}, " +
+                $"fixture desktop {Name((nint)targetDesktop)}, input desktop {Name(inputDesktop.DangerousGetHandle())}.");
+        }
+        catch (Exception diagnosticError)
+        {
+            Console.Error.WriteLine($"Wine input context unavailable: {diagnosticError.Message}");
+        }
+
+        static string Name(nint handle) => handle == 0 ? "<unavailable>" :
+            User32.GetUserObjectInformation<string>(handle, User32.UserObjectInformationType.UOI_NAME);
+    }
+
     /// <summary>把测试窗口扩到任务引擎所需的最小高度，再绑定实际输入与截图后端。</summary>
     public static GameRuntime Attach(nint window)
     {
