@@ -126,19 +126,47 @@ jobs:
         id: screen
         if: ${{ !cancelled() && steps.wine.outcome == 'success' }}
         run: |
+          set -euo pipefail
           root="$RUNNER_TEMP/yaagl-test"
-          # Screen Recording permission belongs to the host; keep a distinct result when unavailable.
-          set +e
+          if [[ "$RUNNER_ENVIRONMENT" != github-hosted || "$WINEPREFIX" != "$root/wineprefix" || -L "$WINEPREFIX" ]]; then
+            echo 'Expected the disposable Wine prefix on the hosted runner.'
+            exit 1
+          fi
+          # Wine can keep a retired input desktop after the previous GUI probes close.
+          # Begin a fresh session and keep a normal GUI client open, as YAAGL does with the running game.
+          python3 - "$(dirname "$YAAGL_WINE")/wineserver" <<'PYTHON'
+          import subprocess
+          import sys
+          server = sys.argv[1]
+          try:
+              subprocess.run([server, "-w"], timeout=60, check=True)
+          except subprocess.TimeoutExpired:
+              print("Stopping the disposable fixture server after waiting 60 s.", flush=True)
+              subprocess.run([server, "-k"], timeout=15, check=True)
+              subprocess.run([server, "-w"], timeout=45, check=True)
+          PYTHON
+          cd "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI"
+          "$YAAGL_WINE" notepad.exe > "$RUNNER_TEMP/BetterGI-desktop-anchor.log" 2>&1 &
+          anchor=$!
+          trap 'kill "$anchor" 2>/dev/null || true' EXIT
+          "$YAAGL_WINE" YaaglProbe.exe --wait-anchor
+          kill -0 "$anchor"
+
           fixture=--self-test
           if [[ "${{ steps.graphics.outcome }}" == success ]]; then fixture=--self-test-d3d; fi
-          "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI for YAAGL.app/Contents/MacOS/BetterGIHost" "$fixture" "$root" 2>&1 | tee "$RUNNER_TEMP/BetterGI-fixture.log"
-          result=${PIPESTATUS[0]}
-          set -e
-          if [[ "$result" == 77 ]]; then
+          log="$RUNNER_TEMP/BetterGI-fixture.log"
+          status=0
+          "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI for YAAGL.app/Contents/MacOS/BetterGIHost" "$fixture" "$root" > "$log" 2>&1 || status=$?
+          cat "$log"
+          if [[ "$status" == 77 ]]; then
             echo 'ScreenCaptureKit fixture skipped: runner lacks Screen Recording consent.' >> "$GITHUB_STEP_SUMMARY"
-          else
-            exit "$result"
+            exit 0
           fi
+          if [[ "$status" != 0 ]]; then exit "$status"; fi
+          kill -0 "$anchor"
+          "$YAAGL_WINE" YaaglProbe.exe --wait-anchor
+          grep -Fq 'PASS MacWindow: process discovery, BGR, client bounds, key, click, move, grow and same-origin shrink.' "$log"
+          grep -Fq 'PASS WPF capture-test window and MacWindow preview.' "$log"
       - name: Preserve synthetic fixture image on capture failure
         if: ${{ !cancelled() && steps.screen.outcome == 'failure' }}
         uses: actions/upload-artifact@v4
@@ -146,6 +174,7 @@ jobs:
           name: capture-diagnostic-${{ matrix.runner }}
           path: |
             ${{ runner.temp }}/BetterGI-fixture.log
+            ${{ runner.temp }}/BetterGI-desktop-anchor.log
             ${{ runner.temp }}/yaagl-test/wineprefix/drive_c/users/**/BetterGI-synthetic-fixture.png
           if-no-files-found: ignore
       - name: Run upstream task replays in YAAGL Wine
