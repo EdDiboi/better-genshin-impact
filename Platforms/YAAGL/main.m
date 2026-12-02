@@ -132,8 +132,9 @@ int main(int argc, const char *argv[]) {
             fprintf(stderr, "%s native BGRA crop, padded rows and socket framing.\n", ok ? "PASS" : "FAIL");
             return ok ? 0 : 1;
         }
-        if (argc > 3 || (argc > 1 && strcmp(argv[1], "--self-test"))) {
-            fprintf(stderr, "Usage: BetterGIHost [--self-test [YAAGL_DATA] | --test-pixels]\n"); return 2;
+        BOOL d3d = argc > 1 && strcmp(argv[1], "--self-test-d3d") == 0;
+        if (argc > 3 || (argc > 1 && !d3d && strcmp(argv[1], "--self-test"))) {
+            fprintf(stderr, "Usage: BetterGIHost [--self-test [YAAGL_DATA] | --self-test-d3d [YAAGL_DATA] | --test-pixels]\n"); return 2;
         }
         testing = argc > 1;
         [NSApplication sharedApplication];
@@ -154,7 +155,7 @@ int main(int argc, const char *argv[]) {
                 finish(1, @"Move the extracted package to a writable folder and select its BetterGI directory.");
             if (!CGPreflightScreenCaptureAccess() && (testing || !CGRequestScreenCaptureAccess()))
                 finish(testing ? 77 : 1, @"Allow BetterGI for YAAGL in System Settings → Privacy & Security → Screen & System Audio Recording, then reopen it.");
-            if (testing) fixture = launch(root, payload, @"YaaglProbe.exe", @[@"--window"], @{});
+            if (testing) fixture = launch(root, payload, @"YaaglProbe.exe", @[d3d ? @"--window-d3d" : @"--window"], @{});
             attach(root, payload, 45);
         });
         [NSApp run];

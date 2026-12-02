@@ -70,13 +70,21 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI"
           "$YAAGL_WINE" YaaglProbe.exe --models
+      - name: Present and read back a Direct3D 11 swap chain in YAAGL Wine
+        id: graphics
+        if: ${{ !cancelled() && steps.wine.outcome == 'success' }}
+        run: |
+          cd "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI"
+          "$YAAGL_WINE" YaaglProbe.exe --d3d
       - name: Exercise ScreenCaptureKit on the host desktop
         if: ${{ !cancelled() && steps.wine.outcome == 'success' }}
         run: |
           root="$RUNNER_TEMP/yaagl-test"
           # Screen Recording permission belongs to the host; keep a distinct result when unavailable.
           set +e
-          "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI for YAAGL.app/Contents/MacOS/BetterGIHost" --self-test "$root"
+          fixture=--self-test
+          if [[ "${{ steps.graphics.outcome }}" == success ]]; then fixture=--self-test-d3d; fi
+          "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI for YAAGL.app/Contents/MacOS/BetterGIHost" "$fixture" "$root"
           result=$?
           set -e
           if [[ "$result" == 77 ]]; then
