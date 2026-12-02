@@ -1,0 +1,88 @@
+name: YAAGL replay scheduler comparison
+on:
+  push:
+    branches: [test/yaagl-replay-scheduler]
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            trials: focused-default,focused-1,full-1,full-default
+          - runner: macos-latest
+            trials: focused-1,focused-default,full-default,full-1
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 48
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.404
+      - name: Build the replay assembly and verify the fixture revision
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sw_vers
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+          git submodule update --init --depth 1 Test/BetterGenshinImpact.UnitTest/Assets
+          git submodule status Test/BetterGenshinImpact.UnitTest/Assets
+          root="$RUNNER_TEMP/replay-ab"
+          mkdir -p "$root/app" "$root/logs" "$root/runtime"
+          dotnet publish Test/YaaglReplay/YaaglReplay.csproj -c Release -r win-x64 --self-contained true \
+            -p:Platform=x64 -p:YaaglBuild=true -p:EnableWindowsTargeting=true -o "$root/app" -v:q
+          (cd "$root/app" && shasum -a 256 YaaglReplay.exe BetterGenshinImpact.UnitTest.dll OpenCvSharpExtern.dll)
+      - name: Download the pinned YAAGL Wine 11 runtime
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/replay-ab/runtime"
+          cd "$root"
+          curl -fLsS --retry 3 https://github.com/yaagl/anime-game-wine/releases/download/wine-11.0-signed/wine-devel-11.0-osx64-signed.tar.xz -o wine.tar.xz
+          echo '4ebba536115e937c3826fa5808dbed50cd5e91c8454999b54cbe0cd2a43d8b4c  wine.tar.xz' | shasum -a 256 -c -
+          tar -xf wine.tar.xz
+          rm wine.tar.xz
+          loader="$root/wine/bin/wine64"
+          if [[ ! -x "$loader" ]]; then loader="$root/wine/bin/wine"; fi
+          "$loader" --version
+          echo "YAAGL_WINE=$loader" >> "$GITHUB_ENV"
+      - name: Compare actual recorded-frame tests and complete task suites
+        env:
+          TRIAL_ORDER: ${{ matrix.trials }}
+          WINEESYNC: 1
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/replay-ab"
+          server="$(dirname "$YAAGL_WINE")/wineserver"
+          IFS=',' read -r -a trials <<< "$TRIAL_ORDER"
+          result=0
+          for trial in "${trials[@]}"; do
+            echo "::group::$trial"
+            export YAAGL_REPLAY_CASES="${trial%-*}" YAAGL_REPLAY_OPENCV_THREADS="${trial##*-}"
+            export YAAGL_REPLAY_REPEATS=1
+            if [[ "$YAAGL_REPLAY_CASES" == focused ]]; then export YAAGL_REPLAY_REPEATS=8; fi
+            dir="$root/$trial"
+            logs="$root/logs/$trial"
+            mkdir -p "$dir/prefix" "$dir/bin/Release" "$logs"
+            export WINEPREFIX="$dir/prefix"
+            cp -cR "$root/app" "$dir/bin/Release/app"
+            ln -s "$GITHUB_WORKSPACE/Test/BetterGenshinImpact.UnitTest/Assets" "$dir/Assets"
+            WINEDLLOVERRIDES='mscoree,mshtml=' "$YAAGL_WINE" wineboot -i > "$logs/wineboot.log" 2>&1
+            start=$SECONDS
+            rc=0
+            python3 .github/scripts/replay-watch.py "$YAAGL_WINE" "$dir/bin/Release/app/YaaglReplay.exe" "$logs" || rc=$?
+            elapsed=$((SECONDS - start))
+            echo "trial=$trial exit=$rc elapsed=${elapsed}s" | tee -a "$root/logs/summary.txt" "$GITHUB_STEP_SUMMARY"
+            if [[ "$rc" != 0 ]]; then result=1; fi
+            "$server" -k || true
+            echo '::endgroup::'
+          done
+          exit "$result"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: replay-scheduler-${{ matrix.runner }}
+          path: ${{ runner.temp }}/replay-ab/logs
+          if-no-files-found: warn
+          retention-days: 5
