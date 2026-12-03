@@ -61,6 +61,9 @@ jobs:
           echo 'BETTERGI_MAC_TOKEN=00000000000000000000000000000001' >> "$GITHUB_ENV"
       - name: Evaluate a weighted network, the official PP-OCRv6 networks and the official domain-tree detector
         run: python3 Test/YaaglNcnnCpu/run.py tensor detector recognizer ocr tree
+      - name: Compare a synthetic two-channel float tensor with six elements per channel
+        continue-on-error: true
+        run: python3 Test/YaaglNcnnCpu/run.py unaligned
       - name: Build the optional plugin using its official release packaging target
         if: ${{ !cancelled() }}
         run: |

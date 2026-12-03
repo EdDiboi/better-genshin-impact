@@ -31,7 +31,8 @@ internal static class Program
             var clock = Stopwatch.StartNew();
             switch (args.Single())
             {
-                case "tensor": Tensor(settings); break;
+                case "tensor": Tensor(settings, unaligned: false); break;
+                case "unaligned": Tensor(settings, unaligned: true); break;
                 case "detector": Detector(settings); break;
                 case "recognizer": Recognizer(settings); break;
                 case "ocr": Ocr(settings); break;
@@ -50,7 +51,7 @@ internal static class Program
     }
 
     /// <summary>通过随包 shim 加载带权重的卷积网络，逐个核对跨通道输出和动态形状。</summary>
-    private static void Tensor(NcnnBackendSettings settings)
+    private static void Tensor(NcnnBackendSettings settings, bool unaligned)
     {
         var directory = Directory.CreateTempSubdirectory("yaagl-ncnn-");
         try
@@ -65,8 +66,13 @@ internal static class Program
             }
             using var shim = new NcnnShim();
             using var session = new NcnnSession(shim, settings.Det.ToNetOptions(param, model, settings.EffectiveGpuIndex), 1, 0);
-            Check(3, 2, [-3, -1, 2, 4, 0, 5], [2, -4, 0, 3, 1, -1]);
-            Check(2, 1, [0.5f, -3], [2, 1.5f]);
+            if (unaligned)
+                Check(3, 2, [-3, -1, 2, 4, 0, 5], [2, -4, 0, 3, 1, -1]);
+            else
+            {
+                Check(4, 2, [-3, -1, 2, 4, 0, 5, 0.5f, -3], [2, -4, 0, 3, 1, -1, 2, 1.5f]);
+                Check(2, 2, [0.5f, -3, 1, 3.25f], [2, 1.5f, -1, -2]);
+            }
             void Check(int w, int h, float[] a, float[] b)
             {
                 var expected = a.Zip(b, (x,y) => Math.Max(0, 2*x-y+1))
