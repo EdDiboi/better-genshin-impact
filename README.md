@@ -25,4 +25,4 @@ YAAGL handles its own launcher and game updates. To update BetterGI, quit the co
 
 ## Credits and license
 
-BetterGI and its automation features come from the upstream BetterGI contributors. EdDiboi maintains this fork’s Mac companion and packaging. BetterGI is distributed under the GNU General Public License, version 3. [Upstream BetterGI](https://github.com/babalae/better-genshin-impact) · [GPLv3 license](LICENSE) · [Fork notice and acknowledgments](Platforms/YAAGL/NOTICE.md)
+BetterGI and its automation features come from the upstream BetterGI contributors. This fork adds the Mac companion and packaging. BetterGI is distributed under the GNU General Public License, version 3. [Upstream BetterGI](https://github.com/babalae/better-genshin-impact) · [GPLv3 license](LICENSE) · [Fork notice and acknowledgments](Platforms/YAAGL/NOTICE.md)
