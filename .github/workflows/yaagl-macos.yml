@@ -2,7 +2,7 @@ name: BetterGI for YAAGL
 on:
   workflow_dispatch:
   push:
-    branches: [feature/yaagl-macos]
+    branches: [refactor/20260930]
   pull_request:
     paths:
       - 'Platforms/YAAGL/**'
@@ -10,6 +10,8 @@ on:
       - 'Test/YaaglReplay/**'
       - 'BetterGenshinImpact/**'
       - 'Fischless.GameCapture/**'
+      - 'Fischless.WindowsInput/**'
+      - 'Test/BetterGenshinImpact.UnitTest/**'
       - '.github/workflows/yaagl-macos.yml'
 
 permissions:
@@ -17,7 +19,6 @@ permissions:
 
 jobs:
   package:
-    if: github.event_name != 'pull_request' || github.head_ref != 'feature/yaagl-macos' || github.event.pull_request.head.repo.full_name != github.repository
     strategy:
       fail-fast: false
       matrix:
