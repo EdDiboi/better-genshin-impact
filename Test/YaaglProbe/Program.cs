@@ -45,7 +45,7 @@ internal static class Program
                         || code is <= 0 or >= 126) throw new InvalidOperationException("Missing launcher restart status.");
                     return code;
                 case "--verify":
-                    VerifyWindow(CaptureModes.MacWindow);
+                    VerifyWindow(CaptureModes.MacWindow, sampleInset: 3);
                     VerifyPreview(CaptureModes.MacWindow);
                     VerifyModels();
                     break;
@@ -82,13 +82,16 @@ internal static class Program
         }
         else
         {
-            // 缩小时系统可保留旧客户区的像素，需要重画位于新右下角的标记。
+            // 缩小时系统可保留旧客户区的像素，需要按新客户区大小重画边缘标记。
             form.ClientSizeChanged += (_, _) => form.Invalidate();
             form.Paint += (_, e) =>
             {
                 e.Graphics.Clear(state);
-                e.Graphics.FillRectangle(Brushes.Blue, 0, 0, 40, 24);
-                e.Graphics.FillRectangle(Brushes.Lime, form.ClientSize.Width - 16, form.ClientSize.Height - 16, 16, 16);
+                foreach (var (rect, color) in FixturePattern.Markers(form.ClientSize))
+                {
+                    using var brush = new SolidBrush(color);
+                    e.Graphics.FillRectangle(brush, rect);
+                }
             };
         }
         form.KeyDown += (_, e) => { if (e.KeyCode == Keys.F8) { state = Color.Lime; form.Invalidate(); } };
@@ -107,7 +110,7 @@ internal static class Program
     }
 
     /// <summary>同一前缀内按进程发现测试窗口，仅在该窗口处于前台时发送测试输入。</summary>
-    private static void VerifyWindow(CaptureModes mode)
+    private static void VerifyWindow(CaptureModes mode, int sampleInset = 0)
     {
         if (mode == CaptureModes.MacWindow && (nameof(CaptureModes.WindowsGraphicsCapture).ToCaptureMode() != mode
             || nameof(CaptureModes.BitBlt).ToCaptureMode() != CaptureModes.BitBlt
@@ -124,10 +127,10 @@ internal static class Program
         using var inputBackend = runtime?.Input ?? new Win32InputBackend(hwnd);
         var input = inputBackend.Foreground;
         int initialHeight = runtime == null ? 450 : 600;
-        WaitForColor(2, 800, initialHeight);
+        WaitForColor(Color.Red, 800, initialHeight);
         EnsureForeground();
         input.Keyboard.KeyPress(User32.VK.VK_F8);
-        WaitForColor(1, 800, initialHeight);
+        WaitForColor(Color.Lime, 800, initialHeight);
         EnsureForeground();
         POINT origin = default;
         if (!User32.ClientToScreen(hwnd, ref origin)) throw new InvalidOperationException("ClientToScreen failed.");
@@ -136,8 +139,8 @@ internal static class Program
         Thread.Sleep(60);
         EnsureForeground();
         input.Mouse.LeftButtonClick();
-        WaitForColor(2, 960, 540);
-        // 保持客户区原点，缩小后再还原，让四角校验能发现宿主仍在使用旧的原生窗口大小。
+        WaitForColor(Color.Red, 960, 540);
+        // 保持客户区原点，缩小后再还原，让四边校验能发现宿主仍在使用旧的原生窗口大小。
         ResizeAtSameOrigin(800, 450);
         ResizeAtSameOrigin(960, 540);
         Console.WriteLine($"PASS {mode}: process discovery, BGR, client bounds, key, click, move, grow and same-origin shrink.");
@@ -171,40 +174,40 @@ internal static class Program
                 || !User32.SetWindowPos(hwnd, default, 0, 0, outer.Width + width - client.Width,
                     outer.Height + height - client.Height, User32.SetWindowPosFlags.SWP_NOMOVE | User32.SetWindowPosFlags.SWP_NOZORDER))
                 throw new InvalidOperationException("Could not resize the fixture in place.");
-            WaitForColor(2, width, height);
+            WaitForColor(Color.Red, width, height);
             if (!User32.ClientToScreen(hwnd, ref after) || after.X != before.X || after.Y != before.Y)
                 throw new InvalidDataException("The fixture moved during the in-place resize.");
         }
 
-        void WaitForColor(int channel, int width, int height)
+        void WaitForColor(Color background, int width, int height)
         {
-            bool Matches(Vec3b pixel, int dominant) => pixel[dominant] > 235 &&
-                pixel[(dominant + 1) % 3] < 20 && pixel[(dominant + 2) % 3] < 20;
+            // Retina 重采样会混合边界相邻像素；保留原有通道阈值，在两侧各向内取样。
+            var samples = FixturePattern.Samples(new Size(width, height), background, sampleInset).ToArray();
+            string? Mismatch(Mat mat)
+            {
+                if (mat.Width != width || mat.Height != height || mat.Type() != MatType.CV_8UC3)
+                    return $"{mat.Width}x{mat.Height} {mat.Type()}";
+                foreach (var (x, y, expected) in samples)
+                {
+                    var pixel = mat.At<Vec3b>(y, x);
+                    if (Math.Abs(pixel[0] - expected.B) >= 20 || Math.Abs(pixel[1] - expected.G) >= 20
+                        || Math.Abs(pixel[2] - expected.R) >= 20)
+                        return $"{width}x{height}, BGR at {x},{y}={pixel}, expected {expected.Name}";
+                }
+                return null;
+            }
             var watch = Stopwatch.StartNew();
-            string observed = "no nonempty frame";
+            string? observed = "no nonempty frame";
             while (watch.Elapsed < TimeSpan.FromSeconds(10))
             {
                 using var frame = capture.Capture();
-                if (frame != null && !frame.Frame.Empty())
-                {
-                    var mat = frame.Frame;
-                    if (mat.Type() == MatType.CV_8UC3 && mat.Width > 100 && mat.Height > 100)
-                        observed = $"{mat.Width}x{mat.Height}, BGR center={mat.At<Vec3b>(100,100)}, top marker={mat.At<Vec3b>(10,8)}, bottom marker={mat.At<Vec3b>(mat.Height-9,mat.Width-9)}";
-                    else observed = $"{mat.Width}x{mat.Height} {mat.Type()}";
-                }
-                if (frame != null && frame.Frame.Width == width && frame.Frame.Height == height &&
-                    frame.Frame.Type() == MatType.CV_8UC3 && Matches(frame.Frame.At<Vec3b>(100, 100), channel) &&
-                    Matches(frame.Frame.At<Vec3b>(10, 8), 0) && Matches(frame.Frame.At<Vec3b>(10, 37), 0) &&
-                    Matches(frame.Frame.At<Vec3b>(10, 44), channel) &&
-                    Matches(frame.Frame.At<Vec3b>(10, width - 9), channel) &&
-                    Matches(frame.Frame.At<Vec3b>(height - 9, 8), channel) &&
-                    Matches(frame.Frame.At<Vec3b>(frame.Frame.Height - 9, width - 9), 1))
+                if (frame != null && (observed = Mismatch(frame.Frame)) == null)
                 {
                     POINT at = default;
                     if (!User32.ClientToScreen(hwnd, ref at)) throw new InvalidOperationException("Fixture disappeared.");
                     if (mode == CaptureModes.MacWindow && (frame.CaptureRect?.Left != at.X || frame.CaptureRect?.Top != at.Y))
                         throw new InvalidDataException("Incorrect frame origin.");
-                    Console.WriteLine($"PASS {mode} color channel {channel}, client {width}x{frame.Frame.Height} at {at.X},{at.Y}.");
+                    Console.WriteLine($"PASS {mode} {background.Name} and four client edges, {width}x{height} at {at.X},{at.Y}.");
                     return;
                 }
                 Thread.Sleep(35);
@@ -220,7 +223,7 @@ internal static class Program
                 diagnostic.Frame.SaveImage(path);
                 Console.Error.WriteLine($"Saved synthetic fixture frame to {path}");
             }
-            throw new InvalidDataException($"Expected channel {channel} at width {width}, observed {observed}. " +
+            throw new InvalidDataException($"Expected {background.Name} client {width}x{height}, observed {observed}. " +
                 $"Win32 outer {outer.Left},{outer.Top} {outer.Width}x{outer.Height}, client {origin.X},{origin.Y} {client.Width}x{client.Height}.");
         }
     }
