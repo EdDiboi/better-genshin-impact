@@ -134,6 +134,11 @@ jobs:
             echo 'Expected the disposable Wine prefix on the hosted runner.'
             exit 1
           fi
+          # Exercise both settings offered by YAAGL. The fresh prefix defaults to RetinaMode off.
+          if [[ "${{ matrix.runner }}" == macos-latest ]]; then
+            "$YAAGL_WINE" reg add 'HKCU\Software\Wine\Mac Driver' /v RetinaMode /t REG_SZ /d y /f
+            "$YAAGL_WINE" reg query 'HKCU\Software\Wine\Mac Driver' /v RetinaMode
+          fi
           # Wine can keep a retired input desktop after the previous GUI probes close.
           # Begin a fresh session and keep a normal GUI client open, as YAAGL does with the running game.
           python3 - "$(dirname "$YAAGL_WINE")/wineserver" <<'PYTHON'
