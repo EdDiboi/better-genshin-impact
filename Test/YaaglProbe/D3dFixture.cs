@@ -47,6 +47,9 @@ internal sealed class D3dFixture : IDisposable
     private Size _size;
     private Color _color;
     private int[] _pixels = [];
+    private int _drawNumber;
+    private static readonly bool TraceStaging = Environment.GetEnvironmentVariable("BETTERGI_QA_STAGING") == "1";
+    internal static void Trace(string message) => Console.WriteLine($"{DateTime.UtcNow:O} QA producer {message}");
 
     /// <summary>创建与游戏相同类型的窗口化 D3D11 输出目标。</summary>
     public D3dFixture(Form window)
@@ -65,9 +68,15 @@ internal sealed class D3dFixture : IDisposable
     public void Draw(Size size, Color color, bool checkPixels = false)
     {
         if (size.Width < 120 || size.Height < 120) return;
+        int number = ++_drawNumber;
+        bool changed = _size != size || _pixels.Length == 0 || _color != color;
+        bool trace = changed || number % 30 == 0;
+        if (trace) Trace($"timer Draw #{number} {size.Width}x{size.Height}, {color.Name}, changed={changed}");
         if (size != _size)
         {
+            Trace($"ResizeBuffers enter #{number} {_size} -> {size}.");
             _chain.ResizeBuffers(2, size.Width, size.Height, Format.B8G8R8A8_UNorm, SwapChainFlags.None);
+            Trace($"ResizeBuffers returned #{number} ({size}).");
             _size = size;
             _pixels = [];
         }
@@ -80,10 +89,19 @@ internal sealed class D3dFixture : IDisposable
                 for (int y = rect.Top; y < rect.Bottom; y++)
                     Array.Fill(_pixels, markerColor.ToArgb(), y * size.Width + rect.Left, rect.Width);
         }
+        if (trace) Trace($"GetBackBuffer #{number}.");
         using var buffer = _chain.GetBackBuffer<Texture2D>(0);
+        if (trace) Trace($"UpdateSubresource #{number}, dimensions {buffer.Description.Width}x{buffer.Description.Height}.");
         _device.ImmediateContext.UpdateSubresource(_pixels, buffer, 0, size.Width * 4);
-        if (checkPixels) CheckBackBuffer(buffer);
-        _chain.Present(0, PresentFlags.None);
+        if (checkPixels || changed && TraceStaging)
+        {
+            Trace($"CheckBackBuffer enter #{number}, {size}, {color.Name}.");
+            CheckBackBuffer(buffer);
+            Trace($"CheckBackBuffer passed #{number}.");
+        }
+        if (trace) Trace($"Present enter #{number}.");
+        var result = _chain.Present(0, PresentFlags.None);
+        if (trace || result.Code != 0) Trace($"Present returned #{number}, HRESULT 0x{result.Code:X8}.");
     }
 
     /// <summary>不申请录屏权限时，通过 D3D 暂存纹理验证同一交换链的读回、通道与行距。</summary>

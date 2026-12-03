@@ -94,14 +94,27 @@ internal static class Program
                 }
             };
         }
-        form.KeyDown += (_, e) => { if (e.KeyCode == Keys.F8) { state = Color.Lime; form.Invalidate(); } };
+        form.ClientSizeChanged += (_, _) => D3dFixture.Trace($"ClientSizeChanged {form.ClientSize}, {state.Name}.");
+        form.LocationChanged += (_, _) => D3dFixture.Trace($"LocationChanged {form.Location}, {state.Name}.");
+        form.MouseDown += (_, e) => D3dFixture.Trace($"MouseDown {e.X},{e.Y}, {state.Name}.");
+        form.MouseUp += (_, e) => D3dFixture.Trace($"MouseUp {e.X},{e.Y}, {state.Name}.");
+        form.KeyDown += (_, e) =>
+        {
+            D3dFixture.Trace($"KeyDown {e.KeyCode}, {state.Name}.");
+            if (e.KeyCode == Keys.F8) { state = Color.Lime; form.Invalidate(); }
+        };
         form.MouseClick += (_, e) =>
         {
+            D3dFixture.Trace($"MouseClick entry {e.X},{e.Y}, {state.Name}, window {form.Bounds}.");
             if (state != Color.Lime || Math.Abs(e.X - 230) > 3 || Math.Abs(e.Y - 160) > 3) return;
+            D3dFixture.Trace("setting Location.");
             form.Location = new System.Drawing.Point(140, 100);
+            D3dFixture.Trace("Location returned; setting ClientSize.");
             form.ClientSize = new Size(960, 540);
+            D3dFixture.Trace($"ClientSize returned {form.ClientSize}; setting Red.");
             state = Color.Red;
             form.Invalidate();
+            D3dFixture.Trace("MouseClick exit after Invalidate.");
         };
         using var timer = new System.Windows.Forms.Timer { Interval = 180000 };
         timer.Tick += (_, _) => form.Close();
