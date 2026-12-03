@@ -1,0 +1,87 @@
+name: Offline BetterGI components in YAAGL Wine
+on:
+  push:
+    branches: [test/yaagl-arm64-extra-components]
+permissions:
+  contents: read
+jobs:
+  components:
+    runs-on: macos-15
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.404
+      - name: Build upstream xUnit cases for the YAAGL publish layout
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sw_vers
+          sysctl -n machdep.cpu.brand_string hw.memsize
+          mkdir -p "$RUNNER_TEMP/components"/{app,prefix,runtime,logs}
+          dotnet publish Test/YaaglReplay/YaaglReplay.csproj -c Release -r win-x64 --self-contained true \
+            -p:Platform=x64 -p:YaaglBuild=true -p:EnableWindowsTargeting=true -o "$RUNNER_TEMP/components/app" -v:q
+          cd "$RUNNER_TEMP/components/app"
+          shasum -a 256 YaaglReplay.exe BetterGenshinImpact.UnitTest.dll BetterGI.dll
+          # The upstream optional ncnn model tests return before their assertions without these inputs.
+          test ! -e Assets/Model/PaddleOCR/Ncnn/det_dyn.param
+          test ! -e Assets/Model/PaddleOCR/Ncnn/rec_dyn.param
+          test ! -e Assets/Model/Domain/Ncnn/bgi_tree.param
+      - name: Install and verify YAAGL Wine 11
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/components/runtime"
+          curl -fLsS --retry 3 https://github.com/yaagl/anime-game-wine/releases/download/wine-11.0-signed/wine-devel-11.0-osx64-signed.tar.xz -o wine.tar.xz
+          echo '4ebba536115e937c3826fa5808dbed50cd5e91c8454999b54cbe0cd2a43d8b4c  wine.tar.xz' | shasum -a 256 -c -
+          tar -xf wine.tar.xz
+          rm wine.tar.xz
+          loader="$PWD/wine/bin/wine64"
+          if [[ ! -x "$loader" ]]; then loader="$PWD/wine/bin/wine"; fi
+          "$loader" --version
+          export WINEPREFIX="$RUNNER_TEMP/components/prefix" WINEESYNC=1
+          WINEDLLOVERRIDES='mscoree,mshtml=' "$loader" wineboot -i
+          echo "YAAGL_WINE=$loader" >> "$GITHUB_ENV"
+          echo "WINEPREFIX=$WINEPREFIX" >> "$GITHUB_ENV"
+          echo "WINEESYNC=1" >> "$GITHUB_ENV"
+      - name: Run independent upstream suites and record every result
+        run: |
+          cd "$RUNNER_TEMP/components"
+          python3 - <<'PY'
+          import os, re, subprocess, sys
+          from pathlib import Path
+          failed = []
+          summary = []
+          exploratory = {"native-layout","windows-diagnostics"}
+          for suite in ["core","services","inventory-ui","scheduler","local-git","generated-ocr","windows-diagnostics","native-layout"]:
+              print(f"::group::{suite}", flush=True)
+              log = Path("logs", suite + ".log")
+              with log.open("wb") as handle:
+                  try:
+                      ret = subprocess.run([os.environ["YAAGL_WINE"],"YaaglReplay.exe",suite], cwd="app",
+                                           stdout=handle, stderr=subprocess.STDOUT, timeout=420).returncode
+                  except subprocess.TimeoutExpired:
+                      ret = 124
+              output = log.read_text(errors="replace")
+              for line in output.splitlines():
+                  if line.startswith(("Running ","FAIL ","SKIP ","TOTAL ","Published ncnn","Replay timed out","YAAGL OpenCV")):
+                      print(line)
+              matches = re.findall(r"^TOTAL (\d+) FAILED (\d+) SKIPPED (\d+)", output, re.M)
+              summary.append(f"{suite}: {matches[-1] if matches else 'incomplete'}; exit={ret}")
+              if ret and suite not in exploratory:
+                  failed.append(suite)
+              print("::endgroup::", flush=True)
+          summary.append("Five optional ncnn model/archive cases lack their external plugin inputs. Three Tavern service cases are marked skipped upstream and were excluded. Git and notification fixtures use local data and in-memory HTTP handlers.")
+          Path("logs/summary.txt").write_text("\n".join(summary)+"\n")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as stream:
+              print("Counts are (discovered, failed, skipped).", *summary, sep="\n\n", file=stream)
+          print(*summary, sep="\n")
+          sys.exit(bool(failed))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: offline-macos-arm64-component-logs
+          path: ${{ runner.temp }}/components/logs
+          if-no-files-found: warn
+          retention-days: 7
