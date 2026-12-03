@@ -49,7 +49,7 @@ internal static class Program
                     Console.WriteLine($"Windows Graphics Capture reports IsSupported={supported}.");
                     return supported ? 0 : 77;
                 case "--windows-dwm-preview":
-                    if (!WindowsDefaults.HasSharedSurface(User32.FindWindow(null, Title))) return 77;
+                    if (!WindowsDefaults.HasSharedSurface((nint)User32.FindWindow(null, Title))) return 77;
                     VerifyPreview(CaptureModes.DwmGetDxSharedSurface, Color.Red); break;
                 case "--windows-wgc-preview": WindowsDefaults.EnsureQueue(); VerifyPreview(CaptureModes.WindowsGraphicsCapture, Color.Red); break;
                 case "--windows-wgc-hdr-preview": WindowsDefaults.EnsureQueue(); VerifyPreview(CaptureModes.WindowsGraphicsCaptureHdr, Color.Red); break;

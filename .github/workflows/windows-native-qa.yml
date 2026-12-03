@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [replays, desktop]
+        check: [solution, replays, desktop]
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: 1
       DOTNET_NOLOGO: 1
@@ -122,11 +122,11 @@ jobs:
           $wgc = $LASTEXITCODE
           "D3D11 hardware swap chain status $d3d, Windows Graphics Capture API status $wgc (77 = unsupported)" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
           if ($d3d -notin @(0,77) -or $wgc -notin @(0,77)) { throw "Graphics capability probe failed" }
-          "d3d=$d3d" | Out-File $env:GITHUB_OUTPUT -Append
+          "d3d=$(if ($d3d -eq 0) { 'available' } else { 'unsupported' })" | Out-File $env:GITHUB_OUTPUT -Append
           "wgc=$wgc" | Out-File $env:GITHUB_OUTPUT -Append
           exit 0
       - name: Try available native Windows GPU capture modes against a synthetic window
-        if: ${{ !cancelled() && steps.graphics.outputs.d3d == '0' }}
+        if: ${{ !cancelled() && matrix.check == 'desktop' && steps.graphics.outcome == 'success' && steps.graphics.outputs.d3d == 'available' }}
         run: |
           Push-Location "$env:RUNNER_TEMP/desktop"
           $modes = @('--windows-dwm-preview')
