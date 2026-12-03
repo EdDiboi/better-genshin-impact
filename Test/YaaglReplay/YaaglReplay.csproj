@@ -14,7 +14,7 @@
        This executable loads BetterGI.dll using YaaglReplay's own dependency and runtime manifests. -->
   <Target Name="ExcludeUnusedApplicationManifests" AfterTargets="ComputeFilesToPublish" BeforeTargets="_HandleFileConflictsForPublish">
     <ItemGroup>
-      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.RelativePath)' == 'BetterGI.deps.json' Or '%(ResolvedFileToPublish.RelativePath)' == 'BetterGI.runtimeconfig.json'" />
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.RelativePath)' == 'BetterGI.exe' Or '%(ResolvedFileToPublish.RelativePath)' == 'BetterGI.deps.json' Or '%(ResolvedFileToPublish.RelativePath)' == 'BetterGI.runtimeconfig.json'" />
     </ItemGroup>
   </Target>
 </Project>

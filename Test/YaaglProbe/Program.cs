@@ -36,6 +36,24 @@ internal static class Program
             if (args is ["--verify"] or ["--models"]) WinePlatformAddon.ConfigureYaaglOpenCv();
             switch (args.SingleOrDefault())
             {
+                case "--windows-d3d":
+                    try { D3dFixture.VerifyPresentation(); }
+                    catch (SharpDX.SharpDXException e) when (e.HResult == unchecked((int)0x887A0004))
+                    {
+                        Console.WriteLine($"UNAVAILABLE hardware D3D11: {e.Message}");
+                        return 77;
+                    }
+                    break;
+                case "--windows-wgc-support":
+                    bool supported = Windows.Graphics.Capture.GraphicsCaptureSession.IsSupported();
+                    Console.WriteLine($"Windows Graphics Capture reports IsSupported={supported}.");
+                    return supported ? 0 : 77;
+                case "--windows-dwm-preview":
+                    if (!WindowsDefaults.HasSharedSurface(User32.FindWindow(null, Title))) return 77;
+                    VerifyPreview(CaptureModes.DwmGetDxSharedSurface, Color.Red); break;
+                case "--windows-wgc-preview": WindowsDefaults.EnsureQueue(); VerifyPreview(CaptureModes.WindowsGraphicsCapture, Color.Red); break;
+                case "--windows-wgc-hdr-preview": WindowsDefaults.EnsureQueue(); VerifyPreview(CaptureModes.WindowsGraphicsCaptureHdr, Color.Red); break;
+                case "--windows-wgc-v2-preview": VerifyPreview(CaptureModes.WindowsGraphicsCaptureV2, Color.Red); break;
                 case "--windows-defaults": WindowsDefaults.Verify(); break;
                 case "--wait-anchor": RuntimeFixture.WaitForDesktopAnchor(); break;
                 case "--window": RunWindow(false); break;
@@ -266,12 +284,17 @@ internal static class Program
                         .All(sample =>
                         {
                             bgr.CopyPixels(new System.Windows.Int32Rect(sample.X, sample.Y, 1, 1), pixel, 3, 0);
+                            if (mode == CaptureModes.WindowsGraphicsCaptureHdr)
+                                return CloseHdr(pixel[0], sample.Color.B) && CloseHdr(pixel[1], sample.Color.G)
+                                    && CloseHdr(pixel[2], sample.Color.R);
                             return MatchesColor(pixel[0], pixel[1], pixel[2], sample.Color);
                         });
                 }
             }
             if (valid || watch.Elapsed > TimeSpan.FromSeconds(10)) window.Close();
         };
+        // HDR 对合成样例应用曝光；按色道验证，兼容自动回退的 SDR 帧。
+        static bool CloseHdr(byte actual, byte expected) => expected == 0 ? actual < 25 : actual > 70;
         window.StartCapture(hwnd.DangerousGetHandle(), mode);
         timer.Start();
         app.Run(window);
