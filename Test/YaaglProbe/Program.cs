@@ -36,6 +36,7 @@ internal static class Program
             if (args is ["--verify"] or ["--models"]) WinePlatformAddon.ConfigureYaaglOpenCv();
             switch (args.SingleOrDefault())
             {
+                case "--windows-defaults": WindowsDefaults.Verify(); break;
                 case "--wait-anchor": RuntimeFixture.WaitForDesktopAnchor(); break;
                 case "--window": RunWindow(false); break;
                 case "--window-d3d": RunWindow(true); break;
@@ -71,7 +72,7 @@ internal static class Program
     private static void RunWindow(bool useD3d)
     {
         using var form = new Form { Text = Title, StartPosition = FormStartPosition.Manual,
-            Location = new System.Drawing.Point(60, 50), ClientSize = new Size(800, 450), KeyPreview = true };
+            Location = new System.Drawing.Point(25, 145), ClientSize = new Size(800, 450), KeyPreview = true };
         Color state = Color.Red;
         using var graphics = useD3d ? new D3dFixture(form) : null;
         using var refresh = new System.Windows.Forms.Timer { Interval = 33 };
@@ -98,7 +99,7 @@ internal static class Program
         form.MouseClick += (_, e) =>
         {
             if (state != Color.Lime || Math.Abs(e.X - 230) > 3 || Math.Abs(e.Y - 160) > 3) return;
-            form.Location = new System.Drawing.Point(140, 100);
+            form.Location = new System.Drawing.Point(35, 100);
             form.ClientSize = new Size(960, 540);
             state = Color.Red;
             form.Invalidate();

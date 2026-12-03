@@ -1,0 +1,112 @@
+name: Native Windows compatibility
+on:
+  push:
+    branches: [test/windows-native-f9eb]
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: Windows x64 ${{ matrix.check }}
+    runs-on: windows-2025
+    timeout-minutes: 38
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [solution, replays, desktop]
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+      DOTNET_NOLOGO: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.404
+      - name: Pin SDK and record runner
+        run: |
+          '{"sdk":{"version":"10.0.404","rollForward":"disable"}}' | Set-Content global.json
+          if ((dotnet --version) -ne '10.0.404') { throw "Unexpected SDK" }
+          Get-ComputerInfo -Property WindowsProductName,OsVersion,OsBuildNumber,OsArchitecture
+          Get-PSDrive -PSProvider FileSystem
+          Get-CimInstance Win32_VideoController | Select-Object Name,CurrentHorizontalResolution,CurrentVerticalResolution
+          Write-Output "SDK 10.0.404; image $env:ImageOS $env:ImageVersion"
+      - name: Build ordinary Windows Debug solution
+        if: matrix.check == 'solution'
+        run: dotnet msbuild BetterGenshinImpact.sln -restore -p:Configuration=Debug -p:Platform=x64 -nologo -tl:off -clp:ErrorsOnly
+      - name: Check out pinned recorded frames
+        if: matrix.check == 'replays'
+        run: git submodule update --init --depth 1 Test/BetterGenshinImpact.UnitTest/Assets
+      - name: Publish ordinary Windows replay executable
+        if: matrix.check == 'replays'
+        run: |
+          $out = "$env:RUNNER_TEMP/replay"
+          New-Item -ItemType Directory -Path $out
+          New-Item -ItemType Junction -Path "$out/Assets" -Target "$env:GITHUB_WORKSPACE/Test/BetterGenshinImpact.UnitTest/Assets"
+          dotnet publish Test/YaaglReplay/YaaglReplay.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -o "$out/bin/Release/app" -v:q -clp:ErrorsOnly
+      - name: Run unmodified gameplay and script cases with native OpenCV threading
+        if: matrix.check == 'replays'
+        run: |
+          Push-Location "$env:RUNNER_TEMP/replay/bin/Release/app"
+          .\YaaglReplay.exe
+          exit $LASTEXITCODE
+      - name: Publish native x64 WPF fixture and product assemblies
+        id: publish
+        if: matrix.check == 'desktop'
+        run: dotnet publish Test/YaaglProbe/YaaglProbe.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -o "$env:RUNNER_TEMP/desktop" -v:q -clp:ErrorsOnly
+      - name: Ordinary Windows capture settings and input geometry
+        if: matrix.check == 'desktop' && steps.publish.outcome == 'success'
+        run: |
+          Push-Location "$env:RUNNER_TEMP/desktop"
+          .\YaaglProbe.exe --windows-defaults
+          exit $LASTEXITCODE
+      - name: OCR YOLO Unicode and V8 on native Windows
+        if: ${{ !cancelled() && matrix.check == 'desktop' && steps.publish.outcome == 'success' }}
+        run: |
+          Push-Location "$env:RUNNER_TEMP/desktop"
+          .\YaaglProbe.exe --models
+          exit $LASTEXITCODE
+      - name: Native WPF shell and five-mode Windows capture selector
+        if: ${{ !cancelled() && matrix.check == 'desktop' && steps.publish.outcome == 'success' }}
+        run: |
+          Push-Location "$env:RUNNER_TEMP/desktop"
+          .\YaaglProbe.exe --layout
+          exit $LASTEXITCODE
+      - name: Verify input desktop availability
+        id: input
+        if: ${{ !cancelled() && matrix.check == 'desktop' && steps.publish.outcome == 'success' }}
+        run: |
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class DesktopAccess {
+            [DllImport("user32", SetLastError=true)] public static extern IntPtr OpenInputDesktop(uint a, bool inherit, uint access);
+            [DllImport("user32")] public static extern bool CloseDesktop(IntPtr desktop);
+          }
+          '@
+          $session = (Get-Process -Id $PID).SessionId
+          $desktop = [DesktopAccess]::OpenInputDesktop(0, $false, 1)
+          $reason = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+          $ready = $desktop -ne [IntPtr]::Zero -and $session -gt 0
+          if ($desktop -ne [IntPtr]::Zero) { [void][DesktopAccess]::CloseDesktop($desktop) }
+          "Input desktop available: $ready, interactive session: $session, OpenInputDesktop status: $reason" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "ready=$($ready.ToString().ToLowerInvariant())" | Out-File $env:GITHUB_OUTPUT -Append
+      - name: Windows BitBlt preview, synthetic foreground keyboard, cursor and resize
+        if: ${{ !cancelled() && steps.input.outputs.ready == 'true' }}
+        run: |
+          Push-Location "$env:RUNNER_TEMP/desktop"
+          $window = Start-Process .\YaaglProbe.exe -ArgumentList '--window' -PassThru -NoNewWindow
+          try {
+            $deadline = (Get-Date).AddSeconds(40)
+            do {
+              if ($window.HasExited) { throw "Fixture exited with $($window.ExitCode)" }
+              $window.Refresh()
+              if ($window.MainWindowTitle -eq 'BetterGI YAAGL test window') { break }
+              Start-Sleep -Milliseconds 250
+            } while ((Get-Date) -lt $deadline)
+            if ($window.MainWindowTitle -ne 'BetterGI YAAGL test window') { throw "Fixture did not show its synthetic target" }
+            .\YaaglProbe.exe --wpf
+            $preview = $LASTEXITCODE
+            .\YaaglProbe.exe --gdi
+            if ($preview -ne 0 -or $LASTEXITCODE -ne 0) { throw "One or more synthetic desktop checks failed" }
+          } finally {
+            if (!$window.HasExited) { Stop-Process -Id $window.Id }
+          }

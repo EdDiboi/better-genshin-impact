@@ -12,8 +12,7 @@ internal static class Program
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
         Directory.SetCurrentDirectory(AppContext.BaseDirectory);
-        WinePlatformAddon.ConfigureYaaglOpenCv();
-        Console.WriteLine($"YAAGL OpenCV threads: {OpenCvSharp.Cv2.GetNumThreads()}");
+        Console.WriteLine($"Native Windows OpenCV threads: {OpenCvSharp.Cv2.GetNumThreads()}");
         using var done = new ManualResetEventSlim();
         using var runner = AssemblyRunner.WithoutAppDomain(Path.GetFullPath("BetterGenshinImpact.UnitTest.dll"));
         runner.TestCaseFilter = test => test.TestMethod.TestClass.Class.Name.StartsWith("BetterGenshinImpact.UnitTest.GameTaskTests.", StringComparison.Ordinal)

@@ -23,7 +23,8 @@ internal static class LayoutFixture
         if (File.Exists(Path.Combine(AppContext.BaseDirectory, "User", "config.json")))
             throw new InvalidOperationException("Run --layout in a fresh disposable copy of the package.");
 
-        Environment.SetEnvironmentVariable("BETTERGI_MAC_TOKEN", Guid.NewGuid().ToString("N"));
+        if (Environment.GetEnvironmentVariable("BETTERGI_MAC_TOKEN") != null)
+            throw new InvalidOperationException("Expected an ordinary Windows environment.");
         // App.xaml 内的相对 pack URI 按入口程序集查找资源。
         Assembly.SetEntryAssembly(typeof(App).Assembly);
         var app = new App();
@@ -43,9 +44,11 @@ internal static class LayoutFixture
         CheckLayout(content, 1280, 720);
 
         var page = App.GetService<HomePage>();
-        if (page == null || page.DataContext != page.ViewModel || !page.ViewModel.HasMacCapture
-            || !page.ViewModel.ModeNames.Any(item => item.EnumName == nameof(CaptureModes.MacWindow)))
-            throw new InvalidDataException("The home page did not expose the macOS capture backend.");
+        if (page == null || page.DataContext != page.ViewModel || page.ViewModel.HasMacCapture
+            || page.ViewModel.Config.CaptureMode != nameof(CaptureModes.BitBlt)
+            || !page.ViewModel.ModeNames.Select(item => item.EnumName).ToHashSet().SetEquals(
+                Enum.GetNames<CaptureModes>().Where(name => name != nameof(CaptureModes.MacWindow))))
+            throw new InvalidDataException("The home page did not expose the five native capture backends and default to BitBlt.");
         CheckLayout(page, 1024, 640);
 
         // 使用可见的独立所有者，避免触发主窗体的 LoadedCommand 和后台任务。
