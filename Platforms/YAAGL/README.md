@@ -2,7 +2,7 @@
 
 This package pairs BetterGI's Windows x64 application with a native arm64 ScreenCaptureKit host. It uses the Wine executable and prefix that YAAGL already installed. It targets macOS 15 or later on Apple Silicon. A hosted Apple Silicon Mac passed capture and input tests against a Direct3D 11 window in YAAGL Wine. Running a logged-in Genshin session with the full BetterGI application remains the acceptance test.
 
-EdDiboi’s Mac integration is distributed under BetterGI’s GNU GPL version 3. The package includes the license in `BetterGI/LICENSE`. [Fork notice and acknowledgments](NOTICE.md)
+The Mac integration is distributed under BetterGI’s GNU GPL version 3. The package includes the license in `BetterGI/LICENSE`. [Fork notice and acknowledgments](NOTICE.md)
 
 ## Installation
 
