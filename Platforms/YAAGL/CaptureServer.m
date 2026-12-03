@@ -7,7 +7,6 @@
 
 @interface WindowStream : NSObject <SCStreamOutput, SCStreamDelegate>
 - (instancetype)initWithWindow:(SCWindow *)window width:(uint32_t)width height:(uint32_t)height diagnostics:(BOOL)diagnostics;
-- (void)resizeToWidth:(uint32_t)width height:(uint32_t)height diagnostics:(BOOL)diagnostics;
 - (CVPixelBufferRef)copyFrame CF_RETURNS_RETAINED;
 - (void)close;
 @end
@@ -20,7 +19,12 @@
     dispatch_semaphore_t _ready;
 }
 
-static SCStreamConfiguration *configurationForSize(uint32_t width, uint32_t height) {
+- (instancetype)initWithWindow:(SCWindow *)window width:(uint32_t)width height:(uint32_t)height diagnostics:(BOOL)diagnostics {
+    self = [super init];
+    if (!self) return nil;
+    _ready = dispatch_semaphore_create(0);
+    _reportFirstFrame = diagnostics;
+    SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
     SCStreamConfiguration *config = [SCStreamConfiguration new];
     config.width = width;
     config.height = height;
@@ -33,16 +37,7 @@ static SCStreamConfiguration *configurationForSize(uint32_t width, uint32_t heig
     config.pixelFormat = kCVPixelFormatType_32BGRA;
     config.minimumFrameInterval = CMTimeMake(1, 60);
     config.queueDepth = 3;
-    return config;
-}
-
-- (instancetype)initWithWindow:(SCWindow *)window width:(uint32_t)width height:(uint32_t)height diagnostics:(BOOL)diagnostics {
-    self = [super init];
-    if (!self) return nil;
-    _ready = dispatch_semaphore_create(0);
-    _reportFirstFrame = diagnostics;
-    SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
-    _stream = [[SCStream alloc] initWithFilter:filter configuration:configurationForSize(width, height) delegate:self];
+    _stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:self];
     NSError *error = nil;
     if (![_stream addStreamOutput:self type:SCStreamOutputTypeScreen
               sampleHandlerQueue:dispatch_queue_create("org.bettergi.frames", DISPATCH_QUEUE_SERIAL) error:&error]) {
@@ -57,32 +52,19 @@ static SCStreamConfiguration *configurationForSize(uint32_t width, uint32_t heig
     return self;
 }
 
-// Retain the active window subscription while WindowServer replaces the client's backing surface.
-// The socket writer ignores frames of the old size until ScreenCaptureKit delivers the new configuration.
-- (void)resizeToWidth:(uint32_t)width height:(uint32_t)height diagnostics:(BOOL)diagnostics {
-    @synchronized (self) {
-        CVPixelBufferRelease(_latest);
-        _latest = NULL;
-        _reportFirstFrame = diagnostics;
-    }
-    [_stream updateConfiguration:configurationForSize(width, height) completionHandler:^(NSError *failure) {
-        if (failure) [self stream:self->_stream didStopWithError:failure];
-    }];
-}
-
 - (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sample ofType:(SCStreamOutputType)type {
     NSArray *attachments = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
     NSNumber *status = attachments.firstObject[SCStreamFrameInfoStatus];
     if (!status || status.integerValue == SCFrameStatusIdle) return;
     CVPixelBufferRef image = status.integerValue == SCFrameStatusComplete ? CMSampleBufferGetImageBuffer(sample) : NULL;
-    @synchronized (self) {
-        if (_failed) return;
-        if (_reportFirstFrame && image) {
-            _reportFirstFrame = NO;
-            fprintf(stderr, "First ScreenCaptureKit buffer %zux%zu, stride %zu, content %s.\n",
+    if (_reportFirstFrame && image) {
+        _reportFirstFrame = NO;
+        fprintf(stderr, "First ScreenCaptureKit buffer %zux%zu, stride %zu, content %s.\n",
                 CVPixelBufferGetWidth(image), CVPixelBufferGetHeight(image), CVPixelBufferGetBytesPerRow(image),
                 [attachments.firstObject[SCStreamFrameInfoContentRect] description].UTF8String ?: "(unavailable)");
-        }
+    }
+    @synchronized (self) {
+        if (_failed) return;
         CVPixelBufferRelease(_latest);
         _latest = CVPixelBufferRetain(image);
     }
@@ -108,7 +90,9 @@ static SCStreamConfiguration *configurationForSize(uint32_t width, uint32_t heig
 }
 
 - (void)close {
-    [_stream stopCaptureWithCompletionHandler:nil];
+    dispatch_semaphore_t stopped = dispatch_semaphore_create(0);
+    [_stream stopCaptureWithCompletionHandler:^(NSError *error) { dispatch_semaphore_signal(stopped); }];
+    dispatch_semaphore_wait(stopped, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC));
     [_stream removeStreamOutput:self type:SCStreamOutputTypeScreen error:nil];
     _stream = nil;
 }
@@ -242,6 +226,29 @@ static BOOL nativeRegion(CGWindowID window, const uint32_t request[10], uint32_t
     return validRegion(region);
 }
 
+// SCWindow is a snapshot. Rebind by ID only when ScreenCaptureKit agrees with the current
+// WindowServer surface size, so a resized Metal window is not attached through its old snapshot.
+static SCWindow *windowForSurface(CGWindowID target, uint32_t width, uint32_t height, uint32_t desktopWidth, uint32_t desktopHeight) {
+    CGRect display = CGDisplayBounds(CGMainDisplayID());
+    if (CGRectIsEmpty(display)) return nil;
+    double sx = desktopWidth / display.size.width, sy = desktopHeight / display.size.height;
+    dispatch_semaphore_t ready = dispatch_semaphore_create(0);
+    __block SCWindow *matched = nil;
+    [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
+        completionHandler:^(SCShareableContent *content, NSError *error) {
+            for (SCWindow *candidate in content.windows) {
+                if (candidate.windowID == target && lround(candidate.frame.size.width * sx) == width
+                    && lround(candidate.frame.size.height * sy) == height) {
+                    matched = candidate;
+                    break;
+                }
+            }
+            dispatch_semaphore_signal(ready);
+        }];
+    if (dispatch_semaphore_wait(ready, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC))) return nil;
+    return matched;
+}
+
 static void serve(int fd, NSString *token, SCWindow *window, BOOL diagnostics) {
     struct timeval timeout = {5, 0};
     int one = 1;
@@ -276,9 +283,19 @@ static void serve(int fd, NSString *token, SCWindow *window, BOOL diagnostics) {
             if (r[0] != w || r[1] != h) {
                 if (diagnostics) fprintf(stderr, "Native surface %ux%u, crop %u,%u %ux%u, Wine client %d,%d, desktop %ux%u.\n",
                     r[0], r[1], r[2], r[3], r[4], r[5], (int32_t)request[6], (int32_t)request[7], request[8], request[9]);
+                [stream close];
+                stream = nil;
+                w = h = 0;
+                SCWindow *current = windowForSurface(window.windowID, r[0], r[1], request[8], request[9]);
+                if (!current) {
+                    geometry.valid = NO;
+                    geometry.nextCheck = NSProcessInfo.processInfo.systemUptime + 0.1;
+                    uint32_t empty = 0;
+                    if (!transfer(fd, &empty, sizeof(empty), YES)) break;
+                    continue;
+                }
                 w = r[0]; h = r[1];
-                if (stream) [stream resizeToWidth:w height:h diagnostics:diagnostics];
-                else stream = [[WindowStream alloc] initWithWindow:window width:w height:h diagnostics:diagnostics];
+                stream = [[WindowStream alloc] initWithWindow:current width:w height:h diagnostics:diagnostics];
             }
             if (!stream || stream.failed) break;
             CVPixelBufferRef frame = [stream copyFrame];
