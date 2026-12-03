@@ -91,7 +91,7 @@
 
 - (void)close {
     dispatch_semaphore_t stopped = dispatch_semaphore_create(0);
-    [_stream stopCaptureWithCompletionHandler:^(NSError *error) { dispatch_semaphore_signal(stopped); }];
+    [_stream stopCaptureWithCompletionHandler:^(NSError *error __attribute__((unused))) { dispatch_semaphore_signal(stopped); }];
     dispatch_semaphore_wait(stopped, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC));
     [_stream removeStreamOutput:self type:SCStreamOutputTypeScreen error:nil];
     _stream = nil;
@@ -235,7 +235,7 @@ static SCWindow *windowForSurface(CGWindowID target, uint32_t width, uint32_t he
     dispatch_semaphore_t ready = dispatch_semaphore_create(0);
     __block SCWindow *matched = nil;
     [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
-        completionHandler:^(SCShareableContent *content, NSError *error) {
+        completionHandler:^(SCShareableContent *content, NSError *error __attribute__((unused))) {
             for (SCWindow *candidate in content.windows) {
                 if (candidate.windowID == target && lround(candidate.frame.size.width * sx) == width
                     && lround(candidate.frame.size.height * sy) == height) {
