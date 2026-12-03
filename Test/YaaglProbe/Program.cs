@@ -54,6 +54,8 @@ internal static class Program
                 case "--windows-wgc-preview": WindowsDefaults.EnsureQueue(); VerifyPreview(CaptureModes.WindowsGraphicsCapture, Color.Red); break;
                 case "--windows-wgc-hdr-preview": WindowsDefaults.EnsureQueue(); VerifyPreview(CaptureModes.WindowsGraphicsCaptureHdr, Color.Red); break;
                 case "--windows-wgc-v2-preview": VerifyPreview(CaptureModes.WindowsGraphicsCaptureV2, Color.Red); break;
+                case "--windows-dwm-compare": WindowsDwmComparison.Verify((nint)User32.FindWindow(null, Title)); break;
+                case "--window-borderless": RunWindow(false, true); break;
                 case "--windows-defaults": WindowsDefaults.Verify(); break;
                 case "--wait-anchor": RuntimeFixture.WaitForDesktopAnchor(); break;
                 case "--window": RunWindow(false); break;
@@ -87,9 +89,10 @@ internal static class Program
     }
 
     /// <summary>测试通过实际输入事件改变像素，并在鼠标命中后移动和调整窗口大小。</summary>
-    private static void RunWindow(bool useD3d)
+    private static void RunWindow(bool useD3d, bool borderless = false)
     {
         using var form = new Form { Text = Title, StartPosition = FormStartPosition.Manual,
+            FormBorderStyle = borderless ? FormBorderStyle.None : FormBorderStyle.Sizable,
             Location = new System.Drawing.Point(25, 145), ClientSize = new Size(800, 450), KeyPreview = true };
         Color state = Color.Red;
         using var graphics = useD3d ? new D3dFixture(form) : null;
