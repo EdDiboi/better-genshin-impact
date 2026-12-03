@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
@@ -31,6 +32,7 @@ internal static class FixtureTransport
             if (Encoding.ASCII.GetString(supplied) != token) throw new InvalidDataException("Unexpected session token.");
             stream.WriteByte(2);
             var request = new byte[40];
+            var geometryMismatch = new Stopwatch();
             while (stream.Read(request, 0, 1) == 1)
             {
                 stream.ReadExactly(request.AsSpan(1));
@@ -40,11 +42,23 @@ internal static class FixtureTransport
                 User32.GetClientRect(hwnd, out var client);
                 POINT origin = default;
                 User32.ClientToScreen(hwnd, ref origin);
+                if (Field(8) != Screen.PrimaryScreen!.Bounds.Width || Field(9) != Screen.PrimaryScreen.Bounds.Height)
+                    throw new InvalidDataException("Capture request and primary screen dimensions disagree.");
                 if (Field(0) != outer.Width || Field(1) != outer.Height || Field(2) + outer.Left != origin.X ||
                     Field(3) + outer.Top != origin.Y || Field(4) != client.Width || Field(5) != client.Height ||
-                    Field(6) != origin.X || Field(7) != origin.Y || Field(8) != Screen.PrimaryScreen!.Bounds.Width ||
-                    Field(9) != Screen.PrimaryScreen.Bounds.Height)
-                    throw new InvalidDataException("Capture request and visible fixture geometry disagree.");
+                    Field(6) != origin.X || Field(7) != origin.Y)
+                {
+                    // 窗口可能在请求传输期间移动或改变大小。与原生宿主一样，等待下一次匹配的请求。
+                    geometryMismatch.Start();
+                    if (geometryMismatch.Elapsed >= TimeSpan.FromSeconds(1))
+                        throw new InvalidDataException($"Capture geometry mismatch persisted: requested outer {Field(0)}x{Field(1)}, " +
+                            $"client {Field(4)}x{Field(5)} at {Field(6)},{Field(7)} with inset {Field(2)},{Field(3)}. " +
+                            $"Observed outer {outer.Width}x{outer.Height}, client {client.Width}x{client.Height} at {origin.X},{origin.Y} " +
+                            $"with inset {origin.X - outer.Left},{origin.Y - outer.Top}.");
+                    stream.Write(new byte[4]);
+                    continue;
+                }
+                geometryMismatch.Reset();
                 using var bitmap = new Bitmap(client.Width, client.Height, PixelFormat.Format32bppArgb);
                 using (var graphics = Graphics.FromImage(bitmap))
                     graphics.CopyFromScreen(origin.X, origin.Y, 0, 0, bitmap.Size);
@@ -59,7 +73,13 @@ internal static class FixtureTransport
                 stream.Write(bytes);
             }
         });
-        verify();
+        try { verify(); }
+        catch (EndOfStreamException)
+        {
+            // 服务端验证失败时报告实际的协议错误。
+            worker.GetAwaiter().GetResult();
+            throw;
+        }
         worker.GetAwaiter().GetResult();
     }
 }
