@@ -46,10 +46,10 @@ internal static class Program
                     return code;
                 case "--verify":
                     VerifyWindow(CaptureModes.MacWindow, sampleInset: 3);
-                    VerifyPreview(CaptureModes.MacWindow);
+                    VerifyPreview(CaptureModes.MacWindow, Color.Lime);
                     VerifyModels();
                     break;
-                case "--wpf": VerifyPreview(CaptureModes.BitBlt); break;
+                case "--wpf": VerifyPreview(CaptureModes.BitBlt, Color.Red); break;
                 case "--gdi": VerifyWindow(CaptureModes.BitBlt); break;
                 case "--transport": FixtureTransport.Verify(Title, () => VerifyWindow(CaptureModes.MacWindow)); break;
                 case "--models": VerifyModels(); break;
@@ -143,6 +143,10 @@ internal static class Program
         // 保持客户区原点，缩小后再还原，让四边校验能发现宿主仍在使用旧的原生窗口大小。
         ResizeAtSameOrigin(800, 450);
         ResizeAtSameOrigin(960, 540);
+        // 新尺寸下再次改变画面，避免把一张静止的旧帧误判为持续有效的捕获。
+        EnsureForeground();
+        input.Keyboard.KeyPress(User32.VK.VK_F8);
+        WaitForColor(Color.Lime, 960, 540);
         Console.WriteLine($"PASS {mode}: process discovery, BGR, client bounds, key, click, move, grow and same-origin shrink.");
         // 只测量读取一张已提交帧的开销；游戏渲染、输入响应和识别耗时另计。
         if (mode == CaptureModes.MacWindow)
@@ -190,8 +194,7 @@ internal static class Program
                 foreach (var (x, y, expected) in samples)
                 {
                     var pixel = mat.At<Vec3b>(y, x);
-                    if (Math.Abs(pixel[0] - expected.B) >= 20 || Math.Abs(pixel[1] - expected.G) >= 20
-                        || Math.Abs(pixel[2] - expected.R) >= 20)
+                    if (!MatchesColor(pixel[0], pixel[1], pixel[2], expected))
                         return $"{width}x{height}, BGR at {x},{y}={pixel}, expected {expected.Name}";
                 }
                 return null;
@@ -228,8 +231,12 @@ internal static class Program
         }
     }
 
+    /// <summary>为屏幕图像与实际 WPF 预览使用相同的通道容差。</summary>
+    private static bool MatchesColor(byte blue, byte green, byte red, Color expected) =>
+        Math.Abs(blue - expected.B) < 20 && Math.Abs(green - expected.G) < 20 && Math.Abs(red - expected.R) < 20;
+
     /// <summary>通过 WPF 实际渲染循环检查产品的截图测试窗口已展示客户区图像。</summary>
-    private static void VerifyPreview(CaptureModes mode)
+    private static void VerifyPreview(CaptureModes mode, Color expected)
     {
         var hwnd = User32.FindWindow(null, Title);
         if (hwnd.IsNull) throw new InvalidOperationException("Missing preview fixture.");
@@ -248,7 +255,19 @@ internal static class Program
             if (image.Source is System.Windows.Media.Imaging.WriteableBitmap bitmap && bitmap.PixelHeight > 0)
             {
                 User32.GetClientRect(hwnd, out var rect);
-                valid = bitmap.PixelWidth == rect.Width && bitmap.PixelHeight == rect.Height;
+                if (bitmap.PixelWidth == rect.Width && bitmap.PixelHeight == rect.Height)
+                {
+                    // 预览使用新连接；重新验证各边图案，避免尺寸正确的旧画面误通过。
+                    var bgr = new System.Windows.Media.Imaging.FormatConvertedBitmap(bitmap,
+                        System.Windows.Media.PixelFormats.Bgr24, null, 0);
+                    var pixel = new byte[3];
+                    valid = FixturePattern.Samples(new Size(rect.Width, rect.Height), expected, mode == CaptureModes.MacWindow ? 3 : 0)
+                        .All(sample =>
+                        {
+                            bgr.CopyPixels(new System.Windows.Int32Rect(sample.X, sample.Y, 1, 1), pixel, 3, 0);
+                            return MatchesColor(pixel[0], pixel[1], pixel[2], sample.Color);
+                        });
+                }
             }
             if (valid || watch.Elapsed > TimeSpan.FromSeconds(10)) window.Close();
         };
@@ -256,7 +275,7 @@ internal static class Program
         timer.Start();
         app.Run(window);
         timer.Stop();
-        if (!valid) throw new InvalidDataException("WPF preview did not display a client-sized frame.");
+        if (!valid) throw new InvalidDataException("WPF preview did not display the current fixture colors and edges at the client size.");
         Console.WriteLine($"PASS WPF capture-test window and {mode} preview.");
     }
 
