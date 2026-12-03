@@ -72,7 +72,7 @@ BetterGI · 更好的原神， 一个基于计算机视觉技术，意图让原�
 
 ## 下载
 
-Apple Silicon Mac 的 YAAGL 开发版提供独立安装包。请参阅[安装步骤、测试方法与兼容性清单](Platforms/YAAGL/README.md)。
+本分支（EdDiboi，2026-12-02）在 BetterGI 的 GPLv3 许可下添加了 Apple Silicon Mac 的 YAAGL 支持及更新说明。请参阅[安装步骤、测试方法与兼容性清单](Platforms/YAAGL/README.md)或[同步上游并更新 Mac 安装包 / Update BetterGI on your Mac](Platforms/YAAGL/README.md#update-bettergi-on-your-mac)。
 
 > [!NOTE]
 > 下载地址：[⚡Github 下载](https://github.com/babalae/better-genshin-impact/releases)

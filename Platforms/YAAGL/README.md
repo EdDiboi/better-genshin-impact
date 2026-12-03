@@ -1,5 +1,7 @@
 # BetterGI for YAAGL on Apple Silicon
 
+EdDiboi added the Mac integration and these instructions to the BetterGI fork on 2026-12-02 under BetterGI’s GNU GPL version 3. The package includes the license in `BetterGI/LICENSE`. [Upstream BetterGI license](https://github.com/babalae/better-genshin-impact/blob/b892444d77d842d9ed123559d1bac37928f7440e/LICENSE)
+
 This package pairs BetterGI's Windows x64 application with a native arm64 ScreenCaptureKit host. It uses the Wine executable and prefix that YAAGL already installed. It targets macOS 15 or later on Apple Silicon. A hosted Apple Silicon Mac passed capture and input tests against a Direct3D 11 window in YAAGL Wine. Running a logged-in Genshin session with the full BetterGI application remains the acceptance test.
 
 ## Installation
@@ -22,7 +24,18 @@ If you copied an existing Windows configuration, the companion maps Windows comp
 
 The package includes the ONNX CPU models for OCR and object detection. To use the optional **ncnn** backend, build the official `ncnn_models` resource plugin and choose **Plugins → Install from file** to install its `artifacts/ncnn_models-1.0.0.zip`. The companion uses the CPU for ncnn, including with an imported Windows configuration that selects Vulkan. Enumerating ncnn Vulkan devices terminated the process in YAAGL Wine 11 on Apple Silicon. [Official plugin and build guide](https://github.com/babalae/bettergi-plugins/blob/f898987a4fc6ef06c45c8925f72441d0d159e0d9/README.md)
 
-Close BetterGI before leaving the game or switching Wine runtimes. YAAGL waits for all processes in its prefix to exit. On upgrade, extract a fresh package alongside the old copy and migrate your backed-up `BetterGI/User` directory with BetterGI closed. Keep using the companion's packaged Windows payload when upgrading. The companion directs Windows application update checks back to the paired package and handles BetterGI's restart after changing inference settings.
+Close BetterGI before leaving the game or switching Wine runtimes. YAAGL waits for all processes in its prefix to exit. The companion handles BetterGI’s restart after changing inference settings.
+
+## Update BetterGI on your Mac
+
+You can bring in several weeks of upstream changes in one sync. Syncing updates the code on GitHub. Your installed copy changes when you install the new Mac package. BetterGI’s in-app update check points you to that package.
+
+1. Open the BetterGI fork on GitHub, select `refactor/20260930`, then choose **Sync fork → Update branch**. If GitHub says the branch is up to date, there is nothing to sync. If it reports a conflict, keep the fork’s commits and resolve the upstream merge on a new branch, then open a pull request back into `EdDiboi/better-genshin-impact`. **Discard commits** would remove the Mac changes from that branch. [BetterGI fork](https://github.com/EdDiboi/better-genshin-impact)
+2. A sync that changes the default branch starts **BetterGI for YAAGL** in GitHub Actions. Sign in, open the run for the synced commit, and wait for the Mac checks to pass. Download **BetterGI-YAAGL-arm64-macos-latest** from **Artifacts**. If the build fails, keep using your current installation. [Mac builds and downloads](https://github.com/EdDiboi/better-genshin-impact/actions/workflows/yaagl-macos.yml?query=branch%3Arefactor%2F20260930)
+3. Quit BetterGI and back up the old package’s `BetterGI/User` folder. Extract the downloaded ZIP and the `BetterGI-YAAGL-arm64.zip` inside it into a new folder alongside your existing installation. Keep the new app and its adjacent `BetterGI` folder together. Copy your settings, scripts and routes from the backup into the new `BetterGI/User` folder.
+4. Start the game through YAAGL and open the app from the **new** folder. On BetterGI’s Home page, use **Test Image Capture** to compare the preview with the game, then try a familiar task. If the update gives you trouble, quit the new companion and reopen the old one.
+
+YAAGL handles its own launcher and game updates. If an update changes the Wine runtime or renderer, run the [capture and input fixture](#fixture-test-on-your-mac) before using automation.
 
 ## Fixture test on your Mac
 
