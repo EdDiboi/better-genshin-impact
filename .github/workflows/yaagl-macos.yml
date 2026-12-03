@@ -1,0 +1,202 @@
+name: BetterGI for YAAGL
+on:
+  workflow_dispatch:
+  push:
+    branches: [refactor/20260930]
+  pull_request:
+    paths:
+      - 'Platforms/YAAGL/**'
+      - 'Test/YaaglProbe/**'
+      - 'Test/YaaglReplay/**'
+      - 'BetterGenshinImpact/**'
+      - 'Fischless.GameCapture/**'
+      - 'Fischless.WindowsInput/**'
+      - 'Test/BetterGenshinImpact.UnitTest/**'
+      - '.github/workflows/yaagl-macos.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.404
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build and verify the installable archive
+        run: |
+          sw_vers
+          build=$(mktemp -d "$RUNNER_TEMP/yaagl-build.XXXXXX")
+          package="$build/BetterGI for YAAGL"
+          archive="$RUNNER_TEMP/BetterGI-YAAGL-arm64.zip"
+          Platforms/YAAGL/build-payload.sh "$package"
+          Platforms/YAAGL/build-host.sh "$package"
+          cp Platforms/YAAGL/README.md "$package/README.md"
+          ditto -c -k --keepParent "$package" "$archive"
+          # Exercise the same extracted directory layout that Finder gives the user.
+          unzip -tq "$archive"
+          ditto -x -k "$archive" "$RUNNER_TEMP"
+          installed="$RUNNER_TEMP/BetterGI for YAAGL"
+          app="$installed/BetterGI for YAAGL.app"
+          codesign --verify --strict "$app"
+          test -x "$app/Contents/MacOS/BetterGIHost"
+          lipo "$app/Contents/MacOS/BetterGIHost" -verify_arch arm64
+          cmp "$package/BetterGI/BetterGI.exe" "$installed/BetterGI/BetterGI.exe"
+          cmp "$package/BetterGI/YaaglProbe.exe" "$installed/BetterGI/YaaglProbe.exe"
+          (cd "$RUNNER_TEMP" && shasum -a 256 BetterGI-YAAGL-arm64.zip) >> "$GITHUB_STEP_SUMMARY"
+          rm -rf "$build"
+      - uses: actions/upload-artifact@v4
+        if: runner.arch == 'ARM64'
+        with:
+          # macOS runner capacity can vary. Keep the second installable build for one week.
+          retention-days: ${{ matrix.runner == 'macos-15' && 7 || 0 }}
+          name: BetterGI-YAAGL-arm64-${{ matrix.runner }}
+          path: ${{ runner.temp }}/BetterGI-YAAGL-arm64.zip
+          compression-level: 0
+      - name: Verify native BGRA crop, stride and transport
+        run: |
+          if [[ "$(uname -m)" != arm64 ]]; then
+            HOST_ARCH=x86_64 Platforms/YAAGL/build-host.sh "$RUNNER_TEMP/BetterGI for YAAGL"
+          fi
+          "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI for YAAGL.app/Contents/MacOS/BetterGIHost" --test-pixels
+      - name: Install YAAGL's pinned Wine runtime
+        id: wine
+        if: runner.arch == 'ARM64'
+        run: |
+          root="$RUNNER_TEMP/yaagl-test"
+          mkdir -p "$root/wineprefix"
+          curl -fLsS --retry 3 https://github.com/yaagl/anime-game-wine/releases/download/wine-11.0-signed/wine-devel-11.0-osx64-signed.tar.xz -o "$root/wine.tar.xz"
+          (cd "$root" && echo '4ebba536115e937c3826fa5808dbed50cd5e91c8454999b54cbe0cd2a43d8b4c  wine.tar.xz' | shasum -a 256 -c - && tar -xf wine.tar.xz)
+          rm "$root/wine.tar.xz" "$RUNNER_TEMP/BetterGI-YAAGL-arm64.zip"
+          loader="$root/wine/bin/wine64"
+          if [[ ! -x "$loader" ]]; then loader="$root/wine/bin/wine"; fi
+          export WINEPREFIX="$root/wineprefix" WINEESYNC=1
+          # This self-contained .NET payload needs neither the interactive Mono nor Gecko installer.
+          WINEDLLOVERRIDES='mscoree,mshtml=' "$loader" wineboot -i
+          # YAAGL installs DXMT separately from Wine when it launches Genshin. Reproduce
+          # that renderer in the disposable fixture runtime without needing a game installation.
+          rev=654f547ffab4e0c395ee368aad52bb4586b04576
+          curl -fLsS --retry 3 "https://github.com/yaagl/anime-game-wine/releases/download/dxmt-654f547/dxmt-$rev.zip" -o "$root/dxmt.zip"
+          (cd "$root" && echo 'fbc0721fb72ebafd2bad0dbdd3d13a52056fd10c4a9a699cee2689363823255b  dxmt.zip' | shasum -a 256 -c -)
+          mkdir "$root/dxmt"
+          unzip -p "$root/dxmt.zip" "dxmt-$rev.tar.gz" | tar -xzf - --strip-components=1 -C "$root/dxmt"
+          for dll in d3d10core.dll d3d11.dll dxgi.dll winemetal.dll; do
+            cp -f "$root/dxmt/x86_64-windows/$dll" "$root/wine/lib/wine/x86_64-windows/$dll"
+          done
+          cp -f "$root/dxmt/x86_64-unix/winemetal.so" "$root/wine/lib/wine/x86_64-unix/"
+          cp -f "$root/dxmt/x86_64-windows/winemetal.dll" "$WINEPREFIX/drive_c/windows/system32/"
+          echo "WINEPREFIX=$WINEPREFIX" >> "$GITHUB_ENV"
+          echo "WINEESYNC=1" >> "$GITHUB_ENV"
+          echo "YAAGL_WINE=$loader" >> "$GITHUB_ENV"
+      - name: Run packaged OCR, YOLO, Unicode, script engine and WPF shell checks
+        if: ${{ !cancelled() && steps.wine.outcome == 'success' }}
+        run: |
+          cd "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI"
+          "$YAAGL_WINE" YaaglProbe.exe --models
+          # The shell creates a first-run config. Keep the packaged payload pristine.
+          copy=$(mktemp -d "$RUNNER_TEMP/yaagl-layout.XXXXXX")
+          cp -cR . "$copy/"
+          (cd "$copy" && "$YAAGL_WINE" YaaglProbe.exe --layout)
+      - name: Identify the hosted Mac's Metal device
+        id: metal
+        if: ${{ !cancelled() && steps.wine.outcome == 'success' }}
+        run: |
+          device=$(xcrun swift -e 'import Metal; print(MTLCreateSystemDefaultDevice()?.name ?? "")')
+          if [[ -n "$device" ]]; then
+            echo "Metal device: $device"
+            echo 'present=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'D3D11 presentation test skipped: macOS reports no Metal device.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'present=false' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Present and read back a Direct3D 11 swap chain in YAAGL Wine
+        id: graphics
+        if: ${{ !cancelled() && steps.metal.outputs.present == 'true' }}
+        run: |
+          cd "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI"
+          "$YAAGL_WINE" YaaglProbe.exe --d3d
+      - name: Exercise ScreenCaptureKit on the host desktop
+        id: screen
+        if: ${{ !cancelled() && steps.wine.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/yaagl-test"
+          if [[ "$RUNNER_ENVIRONMENT" != github-hosted || "$WINEPREFIX" != "$root/wineprefix" || -L "$WINEPREFIX" ]]; then
+            echo 'Expected the disposable Wine prefix on the hosted runner.'
+            exit 1
+          fi
+          # Exercise both settings offered by YAAGL. The fresh prefix defaults to RetinaMode off.
+          if [[ "${{ matrix.runner }}" == macos-latest ]]; then
+            "$YAAGL_WINE" reg add 'HKCU\Software\Wine\Mac Driver' /v RetinaMode /t REG_SZ /d y /f
+            "$YAAGL_WINE" reg query 'HKCU\Software\Wine\Mac Driver' /v RetinaMode
+          fi
+          # Wine can keep a retired input desktop after the previous GUI probes close.
+          # Begin a fresh session and keep a normal GUI client open, as YAAGL does with the running game.
+          python3 - "$(dirname "$YAAGL_WINE")/wineserver" <<'PYTHON'
+          import subprocess
+          import sys
+          server = sys.argv[1]
+          try:
+              subprocess.run([server, "-w"], timeout=60, check=True)
+          except subprocess.TimeoutExpired:
+              print("Stopping the disposable fixture server after waiting 60 s.", flush=True)
+              subprocess.run([server, "-k"], timeout=15, check=True)
+              subprocess.run([server, "-w"], timeout=45, check=True)
+          PYTHON
+          cd "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI"
+          "$YAAGL_WINE" notepad.exe > "$RUNNER_TEMP/BetterGI-desktop-anchor.log" 2>&1 &
+          anchor=$!
+          trap 'kill "$anchor" 2>/dev/null || true' EXIT
+          "$YAAGL_WINE" YaaglProbe.exe --wait-anchor
+          kill -0 "$anchor"
+
+          fixture=--self-test
+          if [[ "${{ steps.graphics.outcome }}" == success ]]; then fixture=--self-test-d3d; fi
+          log="$RUNNER_TEMP/BetterGI-fixture.log"
+          status=0
+          "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI for YAAGL.app/Contents/MacOS/BetterGIHost" "$fixture" "$root" > "$log" 2>&1 || status=$?
+          cat "$log"
+          if [[ "$status" == 77 ]]; then
+            echo 'ScreenCaptureKit fixture skipped: runner lacks Screen Recording consent.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ "$status" != 0 ]]; then exit "$status"; fi
+          kill -0 "$anchor"
+          "$YAAGL_WINE" YaaglProbe.exe --wait-anchor
+          grep -Fq 'PASS MacWindow: process discovery, BGR, client bounds, key, click, move, grow and same-origin shrink.' "$log"
+          grep -Fq 'PASS WPF capture-test window and MacWindow preview.' "$log"
+      - name: Preserve synthetic fixture image on capture failure
+        if: ${{ !cancelled() && steps.screen.outcome == 'failure' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: capture-diagnostic-${{ matrix.runner }}
+          path: |
+            ${{ runner.temp }}/BetterGI-fixture.log
+            ${{ runner.temp }}/BetterGI-desktop-anchor.log
+            ${{ runner.temp }}/yaagl-test/wineprefix/drive_c/users/**/BetterGI-synthetic-fixture.png
+          if-no-files-found: ignore
+      - name: Run upstream task replays in YAAGL Wine
+        if: ${{ !cancelled() && steps.wine.outcome == 'success' }}
+        run: Platforms/YAAGL/replay-tests.sh "$RUNNER_TEMP/replays" "$YAAGL_WINE"
+      - uses: actions/setup-python@v5
+        if: ${{ !cancelled() && runner.arch == 'ARM64' }}
+        with:
+          python-version: '3.12'
+      - name: Import, edit and export a route in the offline Mac browser editor
+        if: ${{ !cancelled() && runner.arch == 'ARM64' }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/editor-check"
+          "$RUNNER_TEMP/editor-check/bin/python" -m pip install 'playwright==1.62.0'
+          "$RUNNER_TEMP/editor-check/bin/python" Test/YaaglProbe/map-editor-check.py \
+            "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI/Assets/Map/Editor/index.html" \
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"

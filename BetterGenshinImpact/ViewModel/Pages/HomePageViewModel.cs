@@ -62,6 +62,9 @@ public partial class HomePageViewModel : ViewModel, IDisposable
     /// </summary>
     private bool _isPageVisible;
 
+    /// <summary>是否由 YAAGL 的原生截图宿主启动。</summary>
+    public bool HasMacCapture => Fischless.GameCapture.MacOS.MacWindowCapture.IsAvailable;
+
     [ObservableProperty] private IEnumerable<EnumItem<CaptureModes>> _modeNames = EnumExtensions.ToEnumItems<CaptureModes>();
 
     [ObservableProperty] private string? _selectedMode = CaptureModes.BitBlt.ToString();
@@ -196,6 +199,13 @@ public partial class HomePageViewModel : ViewModel, IDisposable
             InitializeBannerImage();
         }
 
+
+        // 配套程序决定可用的窗口捕获方式；已有配置也要能在两种环境之间切换。
+        _modeNames = _modeNames.Where(x => HasMacCapture
+            ? x.EnumName is nameof(CaptureModes.MacWindow) or nameof(CaptureModes.BitBlt)
+            : x.EnumName != nameof(CaptureModes.MacWindow)).ToList();
+        if (!_modeNames.Any(x => x.EnumName == Config.CaptureMode))
+            Config.CaptureMode = HasMacCapture ? Config.CaptureMode.ToCaptureMode().ToString() : nameof(CaptureModes.BitBlt);
 
         // WindowsGraphicsCapture 只支持 Win10 18362 及以上的版本 (Windows 10 version 1903 or later)
         // https://github.com/babalae/better-genshin-impact/issues/394

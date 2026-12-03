@@ -31,7 +31,7 @@ public partial class NcnnConfig : ObservableObject
 
     /// <summary>ncnn 的计算后端：Vulkan 显卡加速或 ncnn 原生 CPU 推理。</summary>
     [ObservableProperty]
-    private NcnnComputeMode _computeMode = NcnnComputeMode.Vulkan;
+    private NcnnComputeMode _computeMode = NcnnBackendSettings.SupportedComputeMode(NcnnComputeMode.Vulkan);
 
     /// <summary>ncnn 使用的 Vulkan 设备索引。0 表示首个 Vulkan 设备（通常是独显）。</summary>
     [ObservableProperty]
@@ -51,7 +51,7 @@ public partial class NcnnConfig : ObservableObject
 
     partial void OnComputeModeChanged(NcnnComputeMode value)
     {
-        if (!Enum.IsDefined(value)) ComputeMode = NcnnComputeMode.Vulkan;
+        if (!Enum.IsDefined(value)) ComputeMode = NcnnBackendSettings.SupportedComputeMode(NcnnComputeMode.Vulkan);
     }
 
     /// <summary>把设置页草稿（写入时 Normalize 成深拷贝）落到持久化对象；草稿后续修改不影响已保存配置。</summary>

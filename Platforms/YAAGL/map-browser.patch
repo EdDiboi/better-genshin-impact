@@ -1,0 +1,26 @@
+diff --git a/src/composables/useMap.js b/src/composables/useMap.js
+index addb8cb..05f550a 100644
+--- a/src/composables/useMap.js
++++ b/src/composables/useMap.js
+@@ -175,7 +175,7 @@ export async function initMap() {
+   routePointPane.style.pointerEvents = 'auto';
+
+   if (useTiles) {
+-    if (mode === 'single' && hasTiles) {
++    if (import.meta.env.VITE_MODE === 'single' && hasTiles) {
+       const tileOpts = {
+         tileSize: meta.tileSize || 512,
+         minNativeZoom: 0,
+diff --git a/src/stores/editor.js b/src/stores/editor.js
+index 27e0b33..555511f 100644
+--- a/src/stores/editor.js
++++ b/src/stores/editor.js
+@@ -11,7 +11,7 @@ import {loadLocal} from '../utils/storage';
+ import {isJsonFile} from '../utils/fileTypes';
+
+ // 构建模式：single 为 BGI 内嵌，其他为浏览器
+-export const mode = import.meta.env.VITE_MODE;
++export const mode = globalThis.chrome?.webview?.hostObjects ? import.meta.env.VITE_MODE : 'browser';
+
+ // 当前地图标识
+ export const currentMapName = ref('Teyvat');

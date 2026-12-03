@@ -1,0 +1,124 @@
+using System.Buffers.Binary;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using OpenCvSharp;
+using Vanara.PInvoke;
+
+namespace Fischless.GameCapture.MacOS;
+
+/// <summary>从 YAAGL 配套程序的 ScreenCaptureKit 会话读取指定游戏窗口的 BGRA 帧。</summary>
+public sealed class MacWindowCapture : IGameCapture
+{
+    /// <summary>配套程序仅在新启动的 BetterGI 进程中设置连接参数。</summary>
+    public static bool IsAvailable => Environment.GetEnvironmentVariable("BETTERGI_MAC_TOKEN") is { Length: 32 };
+
+    // 截图测试、调度器和关闭操作可能来自不同线程。
+    private readonly object _gate = new();
+    private TcpClient? _client;
+    private nint _window;
+
+    /// <summary>是否已绑定游戏窗口。</summary>
+    public bool IsCapturing => _window != 0;
+
+    /// <summary>确认 Win32 与 macOS 两端所选窗口标题一致，再建立本机连接。</summary>
+    public void Start(nint hWnd, Dictionary<string, object>? settings = null)
+    {
+        lock (_gate)
+        {
+            Stop();
+            var title = new StringBuilder(512);
+            User32.GetWindowText(hWnd, title, title.Capacity);
+            if (title.Length == 0 || title.ToString() != Environment.GetEnvironmentVariable("BETTERGI_MAC_TITLE"))
+                throw new InvalidOperationException("The selected Wine window does not match the game window in BetterGI for YAAGL.");
+            _client = Connect();
+            _window = hWnd;
+        }
+    }
+
+    /// <summary>在回环接口验证本次启动的临时令牌。</summary>
+    private static TcpClient Connect()
+    {
+        var token = Environment.GetEnvironmentVariable("BETTERGI_MAC_TOKEN");
+        if (token?.Length != 32 || !ushort.TryParse(Environment.GetEnvironmentVariable("BETTERGI_MAC_PORT"), out var port) || port == 0)
+            throw new InvalidOperationException("Launch BetterGI using BetterGI for YAAGL.");
+        var client = new TcpClient { NoDelay = true, ReceiveTimeout = 5000, SendTimeout = 5000 };
+        try
+        {
+            client.Connect(IPAddress.Loopback, port);
+            var stream = client.GetStream();
+            stream.Write(Encoding.ASCII.GetBytes(token));
+            if (stream.ReadByte() != 2)
+                throw new IOException("The macOS capture session rejected this connection.");
+            return client;
+        }
+        catch
+        {
+            client.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>获取客户区的物理像素，转换为识别引擎使用的 BGR 格式。</summary>
+    public unsafe GameCaptureFrame? Capture()
+    {
+        lock (_gate)
+        {
+            if (!IsCapturing || User32.IsIconic(_window) || !User32.GetClientRect(_window, out var clientRect)
+                || !User32.GetWindowRect(_window, out var frame))
+                return null;
+            POINT origin = default;
+            if (!User32.ClientToScreen(_window, ref origin)) return null;
+            int width = clientRect.Width, height = clientRect.Height;
+            int x = origin.X - frame.Left, y = origin.Y - frame.Top;
+            if (width <= 0 || height <= 0 || x < 0 || y < 0 || frame.Width > 8192 || frame.Height > 8192
+                || width > frame.Width - x || height > frame.Height - y || (long)frame.Width * frame.Height > 33554432)
+                return null;
+            try
+            {
+                _client ??= Connect();
+                var stream = _client.GetStream();
+                int screenWidth = User32.GetSystemMetrics(User32.SystemMetric.SM_CXSCREEN);
+                int screenHeight = User32.GetSystemMetrics(User32.SystemMetric.SM_CYSCREEN);
+                Span<byte> request = stackalloc byte[40];
+                int i = 0;
+                foreach (int value in (ReadOnlySpan<int>)[frame.Width, frame.Height, x, y, width, height, origin.X, origin.Y, screenWidth, screenHeight])
+                {
+                    BinaryPrimitives.WriteInt32LittleEndian(request[i..], value);
+                    i += 4;
+                }
+                stream.Write(request);
+                Span<byte> header = stackalloc byte[4];
+                stream.ReadExactly(header);
+                var count = BinaryPrimitives.ReadInt32LittleEndian(header);
+                if (count == 0) return null; // 新会话或大小改变后等待首帧
+                if (count != checked(width * height * 4)) throw new InvalidDataException("Invalid macOS frame length.");
+                using var bgra = new Mat(height, width, MatType.CV_8UC4);
+                stream.ReadExactly(new Span<byte>((void*)bgra.Data, count));
+                var bgr = bgra.CvtColor(ColorConversionCodes.BGRA2BGR);
+                return new GameCaptureFrame(bgr, new RECT(origin.X, origin.Y, origin.X + width, origin.Y + height));
+            }
+            catch (Exception ex) when (ex is IOException or SocketException)
+            {
+                _client?.Dispose();
+                _client = null;
+                throw;
+            }
+        }
+    }
+
+    /// <summary>断开会话，宿主收到 EOF 后释放捕获流。</summary>
+    public void Stop()
+    {
+        lock (_gate)
+        {
+            _window = 0;
+            _client?.Dispose();
+            _client = null;
+        }
+    }
+
+    /// <summary>释放连接。</summary>
+    public void Dispose() => Stop();
+}

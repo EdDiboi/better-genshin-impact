@@ -1,9 +1,13 @@
 using System;
 using System.Runtime.InteropServices;
-using System.Windows.Forms;
+using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
+using Fischless.GameCapture.MacOS;
 using Microsoft.Extensions.Logging;
+using OpenCvSharp;
+using Keys = System.Windows.Forms.Keys;
+using UiMessageBox = Wpf.Ui.Controls.MessageBox;
 
 namespace BetterGenshinImpact.Platform.Wine
 {
@@ -38,11 +42,28 @@ namespace BetterGenshinImpact.Platform.Wine
         {
             if (IsRunningOnWine)
             {
+                if (MacWindowCapture.IsAvailable) ConfigureYaaglOpenCv();
+
                 // 强制使用软件渲染，解决 WPF 硬件加速在 Wine 下的黑屏/崩溃问题
                 RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
                 System.Diagnostics.Debug.WriteLine("【兼容层】Wine环境检测：已启用软件渲染模式。");
+
+                // YAAGL 前缀可能没有 Segoe UI；提示控件在独立弹出层中，无法继承主窗体的 MiSans。
+                if (MacWindowCapture.IsAvailable && Application.Current is App app)
+                {
+                    var font = (FontFamily)app.FindResource("TextThemeFontFamily");
+                    app.Resources["ContentControlThemeFontFamily"] = font;
+
+                    // 确认对话框的标题继承窗口字体，保留 WPF-UI 原有的窗口模板。
+                    var dialogStyle = new Style(typeof(UiMessageBox), (Style)app.FindResource(typeof(UiMessageBox)));
+                    dialogStyle.Setters.Add(new Setter(UiMessageBox.FontFamilyProperty, font));
+                    app.Resources[typeof(UiMessageBox)] = dialogStyle;
+                }
             }
         }
+
+        /// <summary>使用单线程 OpenCV，避免 YAAGL Wine 在并行图像识别期间阻塞。</summary>
+        public static void ConfigureYaaglOpenCv() => Cv2.SetNumThreads(1);
 
         /// <summary>
         /// [全局静态] 检查物理按键状态 (封装 Win32 API)

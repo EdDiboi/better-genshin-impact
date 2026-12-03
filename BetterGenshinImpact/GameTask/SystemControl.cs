@@ -175,8 +175,9 @@ public class SystemControl
             {
                 try
                 {
-                    if (p.SessionId == currentSessionId)
-                        return p.MainWindowHandle;
+                    if (p.SessionId != currentSessionId) continue;
+                    var handle = p.MainWindowHandle;
+                    if (handle != 0) return handle;
                 }
                 catch (InvalidOperationException)
                 {
@@ -275,6 +276,12 @@ public class SystemControl
     /// <returns></returns>
     public static RECT GetCaptureRect(nint hWnd)
     {
+        // Wine 的 DWM 扩展边界可能为空；输入、遮罩和截图必须使用同一客户区原点。
+        POINT origin = default;
+        if (Fischless.GameCapture.MacOS.MacWindowCapture.IsAvailable
+            && User32.ClientToScreen(hWnd, ref origin) && User32.GetClientRect(hWnd, out var client))
+            return new RECT(origin.X, origin.Y, origin.X + client.Width, origin.Y + client.Height);
+
         var windowRect = GetWindowRect(hWnd);
         var gameScreenRect = GetGameScreenRect(hWnd);
         var left = windowRect.Left;
@@ -292,6 +299,20 @@ public class SystemControl
 
     public static void RestartApplication(string[] newArgs, bool graceful = false)
     {
+        // 配套宿主监控进程的生命周期；主实例从宿主重启以保留当前的录屏会话。
+        if (Fischless.GameCapture.MacOS.MacWindowCapture.IsAvailable
+            && newArgs.Length == 0 && InstanceBootstrap.Current.Context.IsRoot
+            && int.TryParse(Environment.GetEnvironmentVariable("BETTERGI_MAC_RESTART_CODE"), out int restartCode)
+            && restartCode is > 0 and < 126)
+        {
+            App.GetService<IConfigService>()?.Flush();
+            Environment.ExitCode = restartCode;
+            if (graceful)
+                System.Windows.Application.Current.Dispatcher.BeginInvoke(new Action(() => System.Windows.Application.Current.Shutdown(restartCode)));
+            else
+                Environment.Exit(restartCode);
+            return;
+        }
         // 获取当前程序路径
         using var currentProcess = Process.GetCurrentProcess();
         string exePath = currentProcess.MainModule!.FileName;

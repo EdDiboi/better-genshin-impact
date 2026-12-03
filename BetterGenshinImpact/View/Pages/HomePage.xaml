@@ -210,6 +210,7 @@
                     <ui:TextBlock Grid.Row="1"
                                   Grid.Column="0"
                                   Foreground="{ui:ThemeResource TextFillColorTertiaryBrush}"
+                                  Visibility="{Binding HasMacCapture, Mode=OneWay, Converter={StaticResource BooleanToVisibilityRevertConverter}}"
                                   Text="{i18n:T 推荐选择 BitBlt，问题较少}"
                                   TextWrapping="Wrap" />
                     <ComboBox Grid.Row="0"

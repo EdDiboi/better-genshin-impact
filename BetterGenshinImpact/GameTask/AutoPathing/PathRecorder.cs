@@ -7,6 +7,7 @@ using BetterGenshinImpact.View.Controls.Webview;
 using BetterGenshinImpact.ViewModel.Pages;
 using Microsoft.Extensions.Logging;
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -19,6 +20,7 @@ using BetterGenshinImpact.Model;
 using BetterGenshinImpact.GameTask.Runtime;
 using BetterGenshinImpact.Service;
 using Microsoft.Web.WebView2.Core;
+using Fischless.GameCapture.MacOS;
 
 namespace BetterGenshinImpact.GameTask.AutoPathing;
 
@@ -164,6 +166,15 @@ public class PathRecorder : Singleton<PathRecorder>
 
     public void OpenEditorInWebView(string mapName = "Teyvat")
     {
+        var htmlPath = Global.Absolute(@"Assets\Map\Editor\index.html");
+        if (MacWindowCapture.IsAvailable)
+        {
+            // Wine 将 Windows 文件 URI 转为本机路径，浏览器编辑器的导入和导出均使用普通 JSON 文件。
+            var openEditor = new ProcessStartInfo("winebrowser.exe") { UseShellExecute = false };
+            openEditor.ArgumentList.Add(new Uri(htmlPath).AbsoluteUri);
+            using var browser = Process.Start(openEditor);
+            return;
+        }
         if (_webWindow is not { IsVisible: true })
         {
             _webWindow = new WebpageWindow
@@ -177,7 +188,6 @@ public class PathRecorder : Singleton<PathRecorder>
             _webWindow.Closed += (s, e) => _webWindow = null;
             _webWindow.Panel!.DownloadFolderPath = MapPathingViewModel.PathJsonPath;
 
-            var htmlPath = Global.Absolute(@"Assets\Map\Editor\index.html");
             var uri = new UriBuilder(htmlPath);
             var query = System.Web.HttpUtility.ParseQueryString(string.Empty);
             query["map"] = mapName;
