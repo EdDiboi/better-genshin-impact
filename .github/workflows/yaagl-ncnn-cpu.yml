@@ -1,0 +1,75 @@
+name: Verified ncnn CPU inference in YAAGL Wine
+on:
+  push:
+    branches: [test/yaagl-ncnn-cpu]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  official-models:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out the official model plugin at its pinned revision
+        uses: actions/checkout@v4
+        with:
+          repository: babalae/bettergi-plugins
+          ref: f898987a4fc6ef06c45c8925f72441d0d159e0d9
+          path: official-plugins
+          sparse-checkout: src/BetterGI.Plugin.NcnnModels
+      - uses: actions/download-artifact@v4
+        with:
+          name: BetterGI-YAAGL-arm64-macos-latest
+          run-id: 47016907213
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.404
+      - name: Stage the diagnostic probe and the official models alongside the shipped assemblies
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sw_vers
+          sysctl -n machdep.cpu.brand_string
+          package="$RUNNER_TEMP/BetterGI for YAAGL"
+          ditto -x -k "$RUNNER_TEMP/BetterGI-YAAGL-arm64.zip" "$RUNNER_TEMP"
+          payload="$package/BetterGI"
+          shasum -a 256 "$payload/BetterGI.dll" "$payload/ncnn_shim.dll"
+          dotnet build Test/YaaglNcnnCpu/Probe.csproj -c Release -p:EnableWindowsTargeting=true \
+            "-p:DiagnosticPayload=$payload" -o "$RUNNER_TEMP/probe"
+          cp "$RUNNER_TEMP/probe/YaaglProbe.dll" "$payload/YaaglProbe.dll"
+          models="$GITHUB_WORKSPACE/official-plugins/src/BetterGI.Plugin.NcnnModels/Models"
+          (cd "$models" && shasum -a 256 -c "$GITHUB_WORKSPACE/Test/YaaglNcnnCpu/models.sha256")
+          mkdir -p "$payload/Plugins/ncnn_models"
+          cp -R "$models" "$payload/Plugins/ncnn_models/Models"
+          echo "PAYLOAD=$payload" >> "$GITHUB_ENV"
+      - name: Initialize checksum-pinned YAAGL Wine 11
+        run: |
+          set -euo pipefail
+          runtime="$RUNNER_TEMP/wine-runtime"
+          mkdir -p "$runtime/wineprefix"
+          curl -fLsS --retry 3 https://github.com/yaagl/anime-game-wine/releases/download/wine-11.0-signed/wine-devel-11.0-osx64-signed.tar.xz -o "$runtime/wine.tar.xz"
+          (cd "$runtime" && echo '4ebba536115e937c3826fa5808dbed50cd5e91c8454999b54cbe0cd2a43d8b4c  wine.tar.xz' | shasum -a 256 -c - && tar -xf wine.tar.xz)
+          wine="$runtime/wine/bin/wine64"
+          if [[ ! -x "$wine" ]]; then wine="$runtime/wine/bin/wine"; fi
+          WINEPREFIX="$runtime/wineprefix" WINEESYNC=1 WINEDLLOVERRIDES='mscoree,mshtml=' "$wine" wineboot -i
+          echo "YAAGL_WINE=$wine" >> "$GITHUB_ENV"
+          echo "WINEPREFIX=$runtime/wineprefix" >> "$GITHUB_ENV"
+          echo 'WINEESYNC=1' >> "$GITHUB_ENV"
+          echo 'BETTERGI_MAC_TOKEN=00000000000000000000000000000001' >> "$GITHUB_ENV"
+      - name: Evaluate a weighted network, the official PP-OCRv6 networks and the official domain-tree detector
+        run: python3 Test/YaaglNcnnCpu/run.py tensor detector recognizer ocr tree
+      - name: Build the optional plugin using its official release packaging target
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          dotnet build official-plugins/src/BetterGI.Plugin.NcnnModels/BetterGI.Plugin.NcnnModels.csproj \
+            -c Release -p:Platform=x64 -p:EnableWindowsTargeting=true -p:YaaglBuild=true \
+            "-p:BetterGIRepoDir=$GITHUB_WORKSPACE/" -clp:ErrorsOnly
+          zip="$GITHUB_WORKSPACE/official-plugins/artifacts/ncnn_models-1.0.0.zip"
+          test -s "$zip"
+          shasum -a 256 "$zip"
+          cp "$zip" "$PAYLOAD/ncnn_models-1.0.0.zip"
+          python3 Test/YaaglNcnnCpu/run.py archive

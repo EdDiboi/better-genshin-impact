@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
+    <AssemblyName>YaaglProbe</AssemblyName>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <UseAppHost>false</UseAppHost>
+    <PlatformTarget>x64</PlatformTarget>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(DiagnosticPayload)/BetterGI.dll;$(DiagnosticPayload)/OpenCvSharp.dll;$(DiagnosticPayload)/YoloSharp.dll;$(DiagnosticPayload)/SixLabors.ImageSharp.dll" Private="false" />
+    <Reference Include="$(DiagnosticPayload)/Microsoft.Extensions.Logging.Abstractions.dll;$(DiagnosticPayload)/CommunityToolkit.Mvvm.dll" Private="false" />
+  </ItemGroup>
+</Project>
