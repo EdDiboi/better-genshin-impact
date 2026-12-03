@@ -5,6 +5,21 @@
 #import <sys/socket.h>
 #import <unistd.h>
 
+// Both APIs must deliver the same unshadowed, cursor-free BGRA surface.
+static SCStreamConfiguration *windowConfiguration(uint32_t width, uint32_t height) {
+    SCStreamConfiguration *config = [SCStreamConfiguration new];
+    config.width = width;
+    config.height = height;
+    config.showsCursor = NO;
+    config.ignoreShadowsSingleWindow = YES;
+    config.ignoreGlobalClipSingleWindow = YES;
+    config.preservesAspectRatio = NO;
+    config.scalesToFit = YES;
+    config.colorSpaceName = kCGColorSpaceSRGB;
+    config.pixelFormat = kCVPixelFormatType_32BGRA;
+    return config;
+}
+
 @interface WindowStream : NSObject <SCStreamOutput, SCStreamDelegate>
 - (instancetype)initWithWindow:(SCWindow *)window width:(uint32_t)width height:(uint32_t)height diagnostics:(BOOL)diagnostics;
 - (CVPixelBufferRef)copyFrame CF_RETURNS_RETAINED;
@@ -25,16 +40,7 @@
     _ready = dispatch_semaphore_create(0);
     _reportFirstFrame = diagnostics;
     SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
-    SCStreamConfiguration *config = [SCStreamConfiguration new];
-    config.width = width;
-    config.height = height;
-    config.showsCursor = NO;
-    config.ignoreShadowsSingleWindow = YES;
-    config.ignoreGlobalClipSingleWindow = YES;
-    config.preservesAspectRatio = NO;
-    config.scalesToFit = YES;
-    config.colorSpaceName = kCGColorSpaceSRGB;
-    config.pixelFormat = kCVPixelFormatType_32BGRA;
+    SCStreamConfiguration *config = windowConfiguration(width, height);
     config.minimumFrameInterval = CMTimeMake(1, 60);
     config.queueDepth = 3;
     _stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:self];
@@ -224,6 +230,49 @@ static BOOL nativeRegion(CGWindowID window, const uint32_t request[10], uint32_t
     return validRegion(region);
 }
 
+// SCWindow carries geometry from its enumeration. Rebind only to the selected process/window and
+// wait until its current dimensions agree with the WindowServer surface used for the client crop.
+static SCContentFilter *currentWindowFilter(SCWindow *selected, const uint32_t r[6], const uint32_t request[10]) {
+    CGRect display = CGDisplayBounds(CGMainDisplayID());
+    if (CGRectIsEmpty(display)) return nil;
+    double sx = request[8] / display.size.width, sy = request[9] / display.size.height;
+    uint32_t width = r[0], height = r[1];
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    __block SCWindow *current = nil;
+    [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
+        completionHandler:^(SCShareableContent *content, NSError *error) {
+            for (SCWindow *candidate in (error ? nil : content.windows)) {
+                if (candidate.windowID == selected.windowID && candidate.owningApplication.processID == selected.owningApplication.processID
+                    && lround(candidate.frame.size.width * sx) == width && lround(candidate.frame.size.height * sy) == height) {
+                    current = candidate;
+                    break;
+                }
+            }
+            dispatch_semaphore_signal(done);
+        }];
+    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)) || !current) return nil;
+    return [[SCContentFilter alloc] initWithDesktopIndependentWindow:current];
+}
+
+// Request one presentation at a time. ARC owns the callback result even when a timed-out client leaves.
+static CVPixelBufferRef copySnapshot(SCContentFilter *filter, SCStreamConfiguration *config) CF_RETURNS_RETAINED;
+static CVPixelBufferRef copySnapshot(SCContentFilter *filter, SCStreamConfiguration *config) {
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    __block id image = nil;
+    [SCScreenshotManager captureSampleBufferWithFilter:filter configuration:config
+        completionHandler:^(CMSampleBufferRef sample, NSError *error) {
+            if (!error && sample && CMSampleBufferIsValid(sample) && CMSampleBufferDataIsReady(sample)) {
+                NSArray *attachments = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
+                NSNumber *status = attachments.firstObject[SCStreamFrameInfoStatus];
+                if (!status || status.integerValue == SCFrameStatusComplete)
+                    image = (__bridge id)CMSampleBufferGetImageBuffer(sample);
+            }
+            dispatch_semaphore_signal(done);
+        }];
+    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC))) return NULL;
+    return CVPixelBufferRetain((__bridge CVPixelBufferRef)image);
+}
+
 static void serve(int fd, NSString *token, SCWindow *window, BOOL diagnostics) {
     struct timeval timeout = {5, 0};
     int one = 1;
@@ -239,6 +288,9 @@ static void serve(int fd, NSString *token, SCWindow *window, BOOL diagnostics) {
     timeout.tv_sec = 0;
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
     WindowStream *stream = nil;
+    SCContentFilter *snapshotFilter = nil;
+    SCStreamConfiguration *snapshotConfig = nil;
+    BOOL snapshots = NO;
     NSMutableData *scratch = [NSMutableData data];
     uint32_t w = 0, h = 0, request[10];
     GeometryCache geometry = {0};
@@ -258,12 +310,30 @@ static void serve(int fd, NSString *token, SCWindow *window, BOOL diagnostics) {
             if (r[0] != w || r[1] != h) {
                 if (diagnostics) fprintf(stderr, "Native surface %ux%u, crop %u,%u %ux%u, Wine client %d,%d, desktop %ux%u.\n",
                     r[0], r[1], r[2], r[3], r[4], r[5], (int32_t)request[6], (int32_t)request[7], request[8], request[9]);
-                [stream close];
+                if (stream) {
+                    // Wine's resized Metal window can leave even a replacement SCStream on the old presentation.
+                    [stream close];
+                    stream = nil;
+                    snapshots = YES;
+                }
                 w = r[0]; h = r[1];
-                stream = [[WindowStream alloc] initWithWindow:window width:w height:h diagnostics:diagnostics];
+                if (snapshots) {
+                    snapshotFilter = nil;
+                    snapshotConfig = windowConfiguration(w, h);
+                } else {
+                    stream = [[WindowStream alloc] initWithWindow:window width:w height:h diagnostics:diagnostics];
+                    if (!stream) break;
+                }
             }
-            if (!stream || stream.failed) break;
-            CVPixelBufferRef frame = [stream copyFrame];
+            if (stream.failed) break;
+            CVPixelBufferRef frame = NULL;
+            if (snapshots) {
+                if (!snapshotFilter) snapshotFilter = currentWindowFilter(window, r, request);
+                if (snapshotFilter) frame = copySnapshot(snapshotFilter, snapshotConfig);
+                if (!frame) snapshotFilter = nil;
+            } else {
+                frame = [stream copyFrame];
+            }
             BOOL sent = sendFrame(fd, frame, r, scratch);
             CVPixelBufferRelease(frame);
             if (!sent) break;

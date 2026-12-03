@@ -143,22 +143,37 @@ internal static class Program
         // 保持客户区原点，缩小后再还原，让四边校验能发现宿主仍在使用旧的原生窗口大小。
         ResizeAtSameOrigin(800, 450);
         ResizeAtSameOrigin(960, 540);
+        // 再次改变输入状态，验证恢复尺寸后的捕获流仍持续更新。
+        EnsureForeground();
+        input.Keyboard.KeyPress(User32.VK.VK_F8);
+        WaitForColor(Color.Lime, 960, 540);
+        Console.WriteLine("PASS live pixel change at unchanged geometry after resize.");
         Console.WriteLine($"PASS {mode}: process discovery, BGR, client bounds, key, click, move, grow and same-origin shrink.");
         // 只测量读取一张已提交帧的开销；游戏渲染、输入响应和识别耗时另计。
         if (mode == CaptureModes.MacWindow)
         {
+            MeasureCapture(960, 540);
+            ResizeAtSameOrigin(1920, 1080, Color.Lime);
+            MeasureCapture(1920, 1080);
+        }
+
+        void MeasureCapture(int width, int height)
+        {
             var timings = new double[40];
+            var batch = Stopwatch.StartNew();
             for (int i = 0; i < timings.Length; i++)
             {
                 long start = Stopwatch.GetTimestamp();
                 using var sample = capture.Capture();
-                if (sample?.Frame.Width != 960 || sample.Frame.Height != 540)
+                if (sample?.Frame.Width != width || sample.Frame.Height != height)
                     throw new InvalidDataException("Lost the resized client during repeated capture.");
                 timings[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             }
+            batch.Stop();
             Array.Sort(timings);
             double median = (timings[19] + timings[20]) / 2;
-            Console.WriteLine($"960x540 capture and BGRA-to-BGR conversion, 40 reads of the current frame: median {median:F1} ms, p95 {timings[37]:F1} ms.");
+            Console.WriteLine($"{width}x{height} capture and BGRA-to-BGR conversion, 40 reads: median {median:F1} ms, " +
+                $"p95 {timings[37]:F1} ms, {timings.Length / batch.Elapsed.TotalSeconds:F1} reads/s.");
         }
 
         void EnsureForeground()
@@ -166,7 +181,7 @@ internal static class Program
             if ((nint)User32.GetForegroundWindow() != hwnd) throw new InvalidOperationException("Fixture lost focus.");
         }
 
-        void ResizeAtSameOrigin(int width, int height)
+        void ResizeAtSameOrigin(int width, int height, Color? expected = null)
         {
             POINT before = default, after = default;
             if (!User32.ClientToScreen(hwnd, ref before) || !User32.GetWindowRect(hwnd, out var outer)
@@ -174,7 +189,7 @@ internal static class Program
                 || !User32.SetWindowPos(hwnd, default, 0, 0, outer.Width + width - client.Width,
                     outer.Height + height - client.Height, User32.SetWindowPosFlags.SWP_NOMOVE | User32.SetWindowPosFlags.SWP_NOZORDER))
                 throw new InvalidOperationException("Could not resize the fixture in place.");
-            WaitForColor(Color.Red, width, height);
+            WaitForColor(expected ?? Color.Red, width, height);
             if (!User32.ClientToScreen(hwnd, ref after) || after.X != before.X || after.Y != before.Y)
                 throw new InvalidDataException("The fixture moved during the in-place resize.");
         }
