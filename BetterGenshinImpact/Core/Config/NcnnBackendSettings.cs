@@ -1,4 +1,5 @@
 using System;
+using Fischless.GameCapture.MacOS;
 
 namespace BetterGenshinImpact.Core.Config;
 
@@ -34,8 +35,12 @@ public sealed record NcnnBackendSettings(
         && Rec.IsThreadsValid() && Rec.IsGpuThreadsValid()
         && Yolo.IsThreadsValid() && Yolo.IsGpuThreadsValid();
 
+    /// <summary>YAAGL Wine 的 Vulkan 驱动会在 ncnn 枚举设备时终止进程；配套程序只使用原生 CPU 推理。</summary>
+    internal static NcnnComputeMode SupportedComputeMode(NcnnComputeMode requested) =>
+        MacWindowCapture.IsAvailable ? NcnnComputeMode.Cpu : requested;
+
     /// <summary>CPU 模式下传给 shim 的 gpuIndex：shim 以负值关闭 Vulkan 计算。</summary>
-    public int EffectiveGpuIndex => ComputeMode == NcnnComputeMode.Cpu ? -1 : GpuIndex;
+    public int EffectiveGpuIndex => SupportedComputeMode(ComputeMode) == NcnnComputeMode.Cpu ? -1 : GpuIndex;
 
     /// <summary>只比较是否变化用的稳定签名，不参与验证指纹。</summary>
     public string SignatureSuffix =>

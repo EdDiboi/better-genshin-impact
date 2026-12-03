@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   components:
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
@@ -53,23 +53,31 @@ jobs:
           failed = []
           summary = []
           exploratory = {"native-layout","windows-diagnostics"}
-          for suite in ["core"]:
+          for suite in ["core","ncnn-switch","companion-ncnn","desktop-ncnn-config"]:
               print(f"::group::{suite}", flush=True)
+              environment = os.environ.copy()
+              if suite in {"companion-ncnn","ncnn-switch"}:
+                  environment["BETTERGI_MAC_TOKEN"] = "0" * 32
               log = Path("logs", suite + ".log")
               with log.open("wb") as handle:
                   try:
                       ret = subprocess.run([os.environ["YAAGL_WINE"],"YaaglReplay.exe",suite], cwd="app",
-                                           stdout=handle, stderr=subprocess.STDOUT, timeout=420).returncode
+                                           stdout=handle, stderr=subprocess.STDOUT, timeout=420, env=environment).returncode
                   except subprocess.TimeoutExpired:
                       ret = 124
               output = log.read_text(errors="replace")
               for line in output.splitlines():
-                  if line.startswith(("Running ","FAIL ","SKIP ","TOTAL ","Published ncnn","Replay timed out","YAAGL OpenCV")):
+                  if line.startswith(("Running ","FAIL ","SKIP ","TOTAL ","PASS companion","PASS desktop","Published ncnn","Replay timed out","YAAGL OpenCV")):
                       print(line)
               if ret:
                   print("\n".join(output.splitlines()[-45:]))
               matches = re.findall(r"^TOTAL (\d+) FAILED (\d+) SKIPPED (\d+)", output, re.M)
-              summary.append(f"{suite}: {matches[-1] if matches else 'incomplete'}; exit={ret}")
+              coverage = matches[-1] if matches else "incomplete"
+              if suite == "companion-ncnn" and "PASS companion ncnn" in output:
+                  coverage = "saved Vulkan, CPU-only choices, activation and reset passed"
+              if suite == "desktop-ncnn-config" and "PASS desktop ncnn" in output:
+                  coverage = "normal no-companion preferences and choices passed"
+              summary.append(f"{suite}: {coverage}; exit={ret}")
               if ret and suite not in exploratory:
                   failed.append(suite)
               print("::endgroup::", flush=True)

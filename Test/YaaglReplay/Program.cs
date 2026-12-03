@@ -1,5 +1,8 @@
 using System.IO;
+using BetterGenshinImpact.Core.Config;
+using BetterGenshinImpact.Core.Recognition.ONNX;
 using BetterGenshinImpact.Platform.Wine;
+using BetterGenshinImpact.ViewModel.Pages.View;
 using Xunit.Runners;
 
 namespace YaaglReplay;
@@ -14,6 +17,11 @@ internal static class Program
         Directory.SetCurrentDirectory(AppContext.BaseDirectory);
         WinePlatformAddon.ConfigureYaaglOpenCv();
         Console.WriteLine($"YAAGL OpenCV threads: {OpenCvSharp.Cv2.GetNumThreads()}");
+        if (args is ["companion-ncnn"] or ["desktop-ncnn-config"])
+        {
+            CheckNcnnSettings(args[0] == "companion-ncnn");
+            return 0;
+        }
         using var done = new ManualResetEventSlim();
         using var runner = AssemblyRunner.WithoutAppDomain(Path.GetFullPath("BetterGenshinImpact.UnitTest.dll"));
         string suite = args.Single();
@@ -54,6 +62,57 @@ internal static class Program
             Environment.Exit(124);
         }
         return executed > 0 && errors == 0 ? 0 : 1;
+    }
+
+    /// <summary>验证迁移的 Vulkan 配置、选择 ncnn 以及恢复默认均不会在配套程序中访问 Vulkan。</summary>
+    private static void CheckNcnnSettings(bool companion)
+    {
+        if (Fischless.GameCapture.MacOS.MacWindowCapture.IsAvailable != companion)
+            throw new InvalidOperationException("Unexpected companion environment.");
+        var expectedDefault = companion ? NcnnComputeMode.Cpu : NcnnComputeMode.Vulkan;
+        if (new NcnnConfig().ComputeMode != expectedDefault)
+            throw new InvalidOperationException("Unexpected default compute mode.");
+        var imported = new HardwareAccelerationConfig { FormatVersion = 1, PreferredBackend = InferenceBackend.Ncnn };
+        imported.Ncnn.UseOcr = true;
+        imported.Ncnn.UseYolo = true;
+        imported.Ncnn.ComputeMode = NcnnComputeMode.Vulkan;
+        imported.Ncnn.GpuIndex = 2;
+        InferenceRuntimeService.PrepareStartup(imported);
+        if (imported.Ncnn.ComputeMode != NcnnComputeMode.Vulkan || imported.Ncnn.GpuIndex != 2)
+            throw new InvalidOperationException("Imported Windows preference changed at startup.");
+        if (NcnnBackendSettings.FromConfig(imported.Ncnn).EffectiveGpuIndex != (companion ? -1 : 2))
+            throw new InvalidOperationException("Unexpected effective GPU index.");
+        var settings = new NcnnSettingsViewModel(imported.Ncnn);
+        try
+        {
+            if (!companion)
+            {
+                var choices = settings.NcnnComputeModeChoices.Select(choice => choice.Mode);
+                if (!choices.SequenceEqual(new[]{ NcnnComputeMode.Vulkan, NcnnComputeMode.Cpu })
+                    || !settings.IsNcnnVulkan || settings.HasDraftChanges)
+                    throw new InvalidOperationException("Unexpected desktop defaults or choices.");
+                Console.WriteLine("PASS desktop ncnn saved Vulkan selection, GPU index and available choices");
+                return;
+            }
+            if (settings.HasDraftChanges)
+                throw new InvalidOperationException("Opening an imported config created a pending change.");
+            settings.NcnnComputeMode = NcnnComputeMode.Vulkan;
+            if (settings.NcnnComputeModeChoices.Select(choice => choice.Mode).Single() != NcnnComputeMode.Cpu)
+                throw new InvalidOperationException("Unsupported GPU mode is selectable.");
+            settings.Activate();
+            settings.ReloadAssets();
+            if (!settings.IsNcnnCpu || settings.BuildDraft().EffectiveGpuIndex != -1 || settings.HasNcnnDevices)
+                throw new InvalidOperationException("Opening the ncnn card must use CPU for the imported configuration.");
+            settings.ResetToDefault();
+            settings.Activate();
+            if (!settings.IsNcnnCpu || settings.BuildDraft().EffectiveGpuIndex != -1 || settings.HasNcnnDevices)
+                throw new InvalidOperationException("Restoring defaults must retain the companion CPU setting.");
+        }
+        finally
+        {
+            settings.Dispose();
+        }
+        Console.WriteLine("PASS companion ncnn settings, imported Vulkan route, CPU-only choices and reset");
     }
 
     /// <summary>按依赖分组；缺少可选模型时不把上游提前返回的用例统计为已测试。</summary>
