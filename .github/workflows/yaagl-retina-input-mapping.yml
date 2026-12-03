@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [macos-latest, macos-15]
+        image: [macos-latest]
     runs-on: ${{ matrix.image }}
     timeout-minutes: 40
     steps:
