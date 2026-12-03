@@ -1,28 +1,22 @@
-# BetterGI for Apple Silicon Macs
+# BetterGI for YAAGL · Apple 芯片 Mac 版
 
-This fork runs BetterGI alongside Genshin Impact on an Apple Silicon Mac. Launch the game through YAAGL, then open **BetterGI for YAAGL.app**. The companion captures the game window with macOS ScreenCaptureKit and runs BetterGI in the same Wine environment, where it can recognize text and objects, run scripts, and send keyboard and mouse input.
+简体中文 | [English](Docs/i18n/README.en-US.md)
 
-**[Download the Mac build](https://github.com/EdDiboi/better-genshin-impact/actions/workflows/yaagl-macos.yml?query=branch%3Arefactor%2F20260930)** · [Installation and troubleshooting](Platforms/YAAGL/README.md#installation) · [Update an existing installation](Platforms/YAAGL/README.md#update-bettergi-on-your-mac)
+这个分支让你在搭载 Apple 芯片的 Mac 上，通过 YAAGL 在《原神》中使用 BetterGI（更好的原神）。先用 YAAGL 启动游戏，再打开 **BetterGI for YAAGL.app**。它通过 macOS 的 ScreenCaptureKit 捕获游戏画面，并在同一个 Wine 环境中运行 BetterGI，以识别画面、执行脚本和发送键鼠操作。
 
-## Install and launch
+**[下载 Mac 安装包](https://github.com/EdDiboi/better-genshin-impact/actions/workflows/yaagl-macos.yml?query=branch%3Arefactor%2F20260930)** · [详细安装指南（英文）](Platforms/YAAGL/README.md#installation) · [兼容性说明（英文）](Platforms/YAAGL/README.md#verification-and-limits)
 
-1. On an **Apple Silicon Mac running macOS 15 or later**, set up YAAGL and Rosetta. In YAAGL, select **Wine 11.0 DXMT (signed, with patches)**, the runtime tested with this fork. Launch Genshin and confirm you can reach a playable scene. [Get YAAGL](https://github.com/yaagl/yet-another-anime-game-launcher)
-2. Sign in to GitHub and open a successful run from the Mac build link above. Under **Artifacts**, download **BetterGI-YAAGL-arm64-macos-latest**. Unzip the download, then unzip the `BetterGI-YAAGL-arm64.zip` inside. Move the extracted folder somewhere writable, such as `~/Applications/`. Keep the app and the adjacent `BetterGI` folder together.
-3. Leave the game window visible on your primary display and open **BetterGI for YAAGL.app**. Grant it access in **System Settings → Privacy & Security → Screen & System Audio Recording**. Reopen the companion if macOS asks.
-4. On BetterGI’s Home page, select **macOS ScreenCaptureKit** and open **Test Image Capture**. Select the game window. Check that the mini-map and the edges of the HUD line up with the preview, then return focus to the game before starting a task.
+## 安装与启动
 
-## What has been tested?
+1. 在运行 **macOS 15 或更高版本**的 Apple 芯片 Mac 上安装 YAAGL 和 Rosetta。在 YAAGL 中选择 **Wine 11.0 DXMT (signed, with patches)**，启动《原神》并进入游戏。 [获取 YAAGL](https://github.com/yaagl/yet-another-anime-game-launcher)
+2. 登录 GitHub，打开上方链接中的一次成功构建，在 **Artifacts** 中下载 **BetterGI-YAAGL-arm64-macos-latest**。先解压下载的文件，再解压里面的 `BetterGI-YAAGL-arm64.zip`。把解压出的文件夹放到可写位置，例如 `~/Applications/`，并将应用与旁边的 `BetterGI` 文件夹放在一起。
+3. 将游戏窗口留在主显示器上，打开 **BetterGI for YAAGL.app**。在 **系统设置 → 隐私与安全性 → 屏幕与系统音频录制**中授权。如 macOS 提示重新打开应用，请退出后再打开。
+4. 在 BetterGI 的启动页选择 **macOS ScreenCaptureKit**，打开 **测试图像捕获** 并选择游戏窗口。确认预览里的小地图和界面边缘与游戏画面对齐，再切回游戏开始任务。
 
-On hosted Apple Silicon Macs running macOS 15 and 26, the packaged app captured a Direct3D test window, sent a key and a targeted click, and showed fresh pixels in BetterGI’s preview after moving and resizing the window. CPU text recognition, object detection, JavaScript execution, and importing and exporting routes in the browser editor also passed. Each Mac passed 705 upstream gameplay and script replay tests, with nine upstream skips. [Mac test results](https://github.com/EdDiboi/better-genshin-impact/actions/runs/47026492717)
+## 更新 BetterGI
 
-Live pickups, dialogue, combat and route following still need verification in a logged-in game on a physical Mac. Start with a nearby pickup or a short dialogue before trying a longer route. The guide also covers physical Retina displays, global hotkeys, overlays and embedded web views. [Feature compatibility](Platforms/YAAGL/README.md#verification-and-limits) · [In-game checks](Platforms/YAAGL/README.md#verify-the-game-on-your-mac)
+YAAGL 负责更新启动器和游戏。更新 BetterGI 时，先退出应用并备份旧安装包中的 `BetterGI/User`，再将新安装包解压到另一个文件夹。把备份中的设置、脚本和路线复制到新安装包的 `BetterGI/User`。确认截图预览和常用任务正常后，再移除旧安装包。 [更新及同步上游指南（英文）](Platforms/YAAGL/README.md#update-bettergi-on-your-mac)
 
-Upstream BetterGI’s FAQ discusses the account risks of using third-party automation in Genshin Impact. [BetterGI FAQ](https://www.bettergi.com/faq.html)
+## 致谢与许可
 
-## Updates
-
-YAAGL handles its own launcher and game updates. To update BetterGI, quit the companion, back up `BetterGI/User`, and extract a new Mac build alongside the old one. Copy your settings, scripts and routes into the new package. Keep the previous folder until you’ve checked the preview and a familiar task. [Update guide](Platforms/YAAGL/README.md#update-bettergi-on-your-mac)
-
-## Credits and license
-
-BetterGI and its automation features come from the upstream BetterGI contributors. This fork adds the Mac companion and packaging. BetterGI is distributed under the GNU General Public License, version 3. [Upstream BetterGI](https://github.com/babalae/better-genshin-impact) · [GPLv3 license](LICENSE) · [Fork notice and acknowledgments](Platforms/YAAGL/NOTICE.md)
+感谢 BetterGI 原项目的贡献者。这个分支添加了 Mac 配套应用和安装包，采用 GNU 通用公共许可证第 3 版。 [BetterGI 原项目](https://github.com/babalae/better-genshin-impact) · [GPLv3 许可证](LICENSE) · [修改声明与致谢](Platforms/YAAGL/NOTICE.md) · [BetterGI 常见问题](https://www.bettergi.com/faq.html)
