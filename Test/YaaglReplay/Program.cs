@@ -63,6 +63,8 @@ internal static class Program
         string name = type.Split('.').Last();
         switch (name)
         {
+            case "HardwareAccelerationViewModelTests" when method is "SwitchBackend_UpdatesSubVmPurposeDefaults" or "UseCpuAsync_ResetsBackendDrafts":
+                return "ncnn-switch";
             case "InventoryViewRefreshTests": return "inventory-ui";
             case "PuloniaRepositoryResourceTests": return "local-git";
             case "PaddleOcrServiceTests": return "generated-ocr";

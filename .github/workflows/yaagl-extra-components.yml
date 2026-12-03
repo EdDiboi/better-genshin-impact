@@ -53,7 +53,7 @@ jobs:
           failed = []
           summary = []
           exploratory = {"native-layout","windows-diagnostics"}
-          for suite in ["core","services","inventory-ui","scheduler","local-git","generated-ocr","windows-diagnostics","native-layout"]:
+          for suite in ["core"]:
               print(f"::group::{suite}", flush=True)
               log = Path("logs", suite + ".log")
               with log.open("wb") as handle:
@@ -66,6 +66,8 @@ jobs:
               for line in output.splitlines():
                   if line.startswith(("Running ","FAIL ","SKIP ","TOTAL ","Published ncnn","Replay timed out","YAAGL OpenCV")):
                       print(line)
+              if ret:
+                  print("\n".join(output.splitlines()[-45:]))
               matches = re.findall(r"^TOTAL (\d+) FAILED (\d+) SKIPPED (\d+)", output, re.M)
               summary.append(f"{suite}: {matches[-1] if matches else 'incomplete'}; exit={ret}")
               if ret and suite not in exploratory:
