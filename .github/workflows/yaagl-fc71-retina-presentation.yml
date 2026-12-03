@@ -25,7 +25,7 @@ jobs:
           run-id: 47000512623
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}
-      - name: Build only the instrumented presentation probe
+      - name: Build the candidate host and instrumented presentation probe
         run: |
           set -euo pipefail
           ditto -x -k "$RUNNER_TEMP/BetterGI-YAAGL-arm64.zip" "$RUNNER_TEMP"
@@ -33,7 +33,10 @@ jobs:
           dotnet build Test/YaaglProbe/YaaglPresentationDiagnostic.csproj -c Release -p:EnableWindowsTargeting=true \
             "-p:DiagnosticPayload=$package/BetterGI" -o "$RUNNER_TEMP/guest"
           cp "$package/BetterGI/YaaglProbe.dll" "$RUNNER_TEMP/release-probe.dll"
-          xcrun swiftc -swift-version 5 Test/YaaglProbe/RetinaPresentationCapture.swift -o "$RUNNER_TEMP/window-monitor"
+          Platforms/YAAGL/build-host.sh "$RUNNER_TEMP/candidate-host"
+          mv "$RUNNER_TEMP/candidate-host/BetterGI for YAAGL.app" "$package/BetterGI Candidate.app"
+          "$package/BetterGI Candidate.app/Contents/MacOS/BetterGIHost" --test-pixels
+          test -x "$package/BetterGI for YAAGL.app/Contents/MacOS/BetterGIHost"
           rm "$RUNNER_TEMP/BetterGI-YAAGL-arm64.zip"
       - name: Measure the hosted display and Metal device
         run: |
@@ -97,7 +100,7 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI"
           "$YAAGL_WINE" YaaglProbe.exe --d3d 2>&1 | tee "$RUNNER_TEMP/retina-d3d.log"
-      - name: Run repeated release and traced Retina presentations
+      - name: Compare stock and candidate Retina capture hosts on the release fixture
         run: |
           set -euo pipefail
           root="$RUNNER_TEMP/yaagl-test"
@@ -135,40 +138,33 @@ jobs:
           "$YAAGL_WINE" YaaglProbe.exe --wait-anchor
           kill -0 "$anchor"
 
-          host="$RUNNER_TEMP/BetterGI for YAAGL/BetterGI for YAAGL.app/Contents/MacOS/BetterGIHost"
+          package="$RUNNER_TEMP/BetterGI for YAAGL"
           diagnostics="$RUNNER_TEMP/present-diagnostic"
           mkdir -p "$diagnostics"
           failed=0
-          for trial in stock timed-stock traced readback readback-repeat; do
+          for trial in control-1 candidate-1 candidate-2 candidate-3 control-2 candidate-4 candidate-5 candidate-6 candidate-readback; do
             dir="$diagnostics/$trial"
             mkdir -p "$dir"
             case "$trial" in
-              stock|timed-stock) probe="$RUNNER_TEMP/release-probe.dll";;
-              *) probe="$RUNNER_TEMP/guest/YaaglProbe.dll";;
+              control-*) host="$package/BetterGI for YAAGL.app/Contents/MacOS/BetterGIHost";;
+              *) host="$package/BetterGI Candidate.app/Contents/MacOS/BetterGIHost";;
             esac
-            cp "$probe" YaaglProbe.next
-            mv -f YaaglProbe.next YaaglProbe.dll
-            case "$trial" in
-              readback*) export BETTERGI_QA_STAGING=1;;
-              *) unset BETTERGI_QA_STAGING;;
-            esac
-            observer=""
-            if [[ "$trial" != stock ]]; then
-              "$RUNNER_TEMP/window-monitor" > "$dir/observer.log" 2>&1 &
-              observer=$!
+            if [[ "$trial" == candidate-readback ]]; then
+              cp "$RUNNER_TEMP/guest/YaaglProbe.dll" YaaglProbe.next
+              mv YaaglProbe.next YaaglProbe.dll
+              export BETTERGI_QA_STAGING=1
+            else
+              cmp -s "$RUNNER_TEMP/release-probe.dll" YaaglProbe.dll
             fi
             status=0
             "$host" --self-test-d3d "$root" > "$dir/fixture.log" 2>&1 || status=$?
-            if [[ -n "$observer" ]]; then
-              kill "$observer" 2>/dev/null || true
-              wait "$observer" || true
-            fi
             echo "$trial exit $status" | tee -a "$diagnostics/status.log"
             grep -E 'PASS|QA producer|Native surface|First ScreenCaptureKit|Win32 outer|Expected Red' "$dir/fixture.log" || true
-            if [[ -f "$dir/observer.log" ]]; then cat "$dir/observer.log"; fi
             png=$(find "$WINEPREFIX/drive_c/users" -name BetterGI-synthetic-fixture.png -print -quit)
             if [[ -n "$png" ]]; then mv "$png" "$dir/received.png"; fi
-            if [[ "$status" != 0 ]]; then failed=1; fi
+            if [[ "$trial" == candidate-* ]]; then
+              if [[ "$status" != 0 ]] || ! grep -Fq 'PASS MacWindow: process discovery, BGR, client bounds, key, click, move, grow and same-origin shrink.' "$dir/fixture.log" || ! grep -Fq 'PASS WPF capture-test window and MacWindow preview.' "$dir/fixture.log"; then failed=1; fi
+            fi
             kill -0 "$anchor"
             "$YAAGL_WINE" YaaglProbe.exe --wait-anchor
           done
@@ -176,7 +172,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: fc71-retina-presentation
+          name: fc71-retina-native-ab
           path: |
             ${{ runner.temp }}/present-diagnostic/
             ${{ runner.temp }}/display.log
