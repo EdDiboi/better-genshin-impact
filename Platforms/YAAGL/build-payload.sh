@@ -13,3 +13,4 @@ for file in BetterGI.exe BetterGI.dll BetterGI.runtimeconfig.json YaaglProbe.exe
 done
 python3 "$src/web-assets.py" "$out/BetterGI"
 cp LICENSE "$out/BetterGI/LICENSE"
+cp "$src/NOTICE.md" "$out/NOTICE.md"
