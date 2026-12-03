@@ -7,7 +7,9 @@ permissions:
   actions: read
 jobs:
   official-models:
-    runs-on: macos-15
+    runs-on: macos-latest
+    env:
+      CHECK_COMPANION_IMPORT: "1"
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -21,7 +23,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: BetterGI-YAAGL-arm64-macos-latest
-          run-id: 47016907213
+          run-id: 47022021666
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}
       - uses: actions/setup-dotnet@v4

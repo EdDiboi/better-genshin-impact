@@ -23,9 +23,13 @@ internal static class Program
         try
         {
             Console.OutputEncoding = Encoding.UTF8;
-            var config = new NcnnConfig { ComputeMode = NcnnComputeMode.Cpu, UseOcr = true, UseYolo = true };
+            var config = new NcnnConfig { UseOcr = true, UseYolo = true };
+            bool checkImport = Environment.GetEnvironmentVariable("CHECK_COMPANION_IMPORT") == "1";
+            if (checkImport && config.ComputeMode != NcnnComputeMode.Cpu) throw new InvalidDataException("Fresh companion config did not choose CPU.");
+            config.ComputeMode = checkImport ? NcnnComputeMode.Vulkan : NcnnComputeMode.Cpu;
             var settings = NcnnBackendSettings.FromConfig(config);
             if (settings.EffectiveGpuIndex != -1) throw new InvalidOperationException("ncnn CPU was not selected.");
+            if (checkImport) Console.WriteLine("Fresh companion default was CPU; loading a saved Vulkan preference yielded effective GPU index -1 before inference.");
             WinePlatformAddon.ConfigureYaaglOpenCv();
             Console.WriteLine($"ncnn CPU index {settings.EffectiveGpuIndex}, threads det={settings.Det.Threads}, rec={settings.Rec.Threads}, yolo={settings.Yolo.Threads}.");
             var clock = Stopwatch.StartNew();
