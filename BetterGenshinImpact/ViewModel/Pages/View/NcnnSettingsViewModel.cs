@@ -49,8 +49,9 @@ public sealed partial class NcnnSettingsViewModel : ObservableObject
     {
         ArgumentNullException.ThrowIfNull(saved);
         _owner = owner;
-        _baseline = NcnnBackendSettings.FromConfig(saved);
-        var normalized = _baseline;
+        var normalized = NcnnBackendSettings.FromConfig(saved);
+        // 已保存的 Windows Vulkan 首选项只在当前配套进程按 CPU 展示；打开设置不应修改原配置。
+        _baseline = normalized with { ComputeMode = NcnnBackendSettings.SupportedComputeMode(normalized.ComputeMode) };
 
         // 三套参数完全独立；旧配置缺失时由 FromConfig 统一回落到 ncnn 默认值。
         // 标题使用标准用途名：文本检测（Det）/ 文本识别（Rec）/ YOLO。
@@ -63,7 +64,7 @@ public sealed partial class NcnnSettingsViewModel : ObservableObject
         NcnnTunings = [DetTuning, RecTuning, YoloTuning];
         foreach (var tuning in NcnnTunings) tuning.Changed += OnTuningChanged;
 
-        _ncnnComputeMode = normalized.ComputeMode;
+        _ncnnComputeMode = _baseline.ComputeMode;
         _ncnnGpuIndex = normalized.GpuIndex;
         _useNcnnOcr = normalized.UseOcr;
         _useNcnnYolo = normalized.UseYolo;
@@ -96,11 +97,11 @@ public sealed partial class NcnnSettingsViewModel : ObservableObject
         }
     }
 
-    public NcnnComputeModeChoice[] NcnnComputeModeChoices { get; } =
-    [
+    public NcnnComputeModeChoice[] NcnnComputeModeChoices { get; } = new NcnnComputeModeChoice[]
+    {
         new(NcnnComputeMode.Vulkan, "Vulkan", "调用 Vulkan 显卡，速度最快；设备名称由 ncnn_shim 枚举。"),
         new(NcnnComputeMode.Cpu, "CPU", "不依赖 Vulkan 驱动；使用下方线程数在处理器上推理。")
-    ];
+    }.Where(choice => NcnnBackendSettings.SupportedComputeMode(choice.Mode) == choice.Mode).ToArray();
 
     /// <summary>页面忙碌时统一禁用子控件（由主 ViewModel 单向同步）。</summary>
     public bool CanInteract
@@ -143,7 +144,7 @@ public sealed partial class NcnnSettingsViewModel : ObservableObject
         : $"ONNX Runtime · {_owner?.SelectedEngine?.Name ?? "ONNX Runtime"} · {_owner?.SelectedEngine?.SelectedDevice?.Name ?? "尚无可用设备"}")}";
 
     internal static string SavedNcnnDeviceText(NcnnConfig config) =>
-        config.ComputeMode == NcnnComputeMode.Cpu
+        NcnnBackendSettings.SupportedComputeMode(config.ComputeMode) == NcnnComputeMode.Cpu
             ? $"CPU · {config.DetTuning.Threads} 线程"
             : $"Vulkan 设备 #{config.GpuIndex} · {config.DetTuning.GpuThreads} 线程";
 
@@ -157,8 +158,25 @@ public sealed partial class NcnnSettingsViewModel : ObservableObject
 
     // ---------------- 计算模式与设备 ----------------
 
-    /// <summary>ncnn 计算模式：Vulkan 显卡加速或 ncnn 原生 CPU 推理。</summary>
-    [ObservableProperty] private NcnnComputeMode _ncnnComputeMode = NcnnComputeMode.Vulkan;
+    private NcnnComputeMode _ncnnComputeMode;
+
+    /// <summary>先解析本机支持的模式，再通知绑定或触发原生设备枚举。</summary>
+    public NcnnComputeMode NcnnComputeMode
+    {
+        get => _ncnnComputeMode;
+        set
+        {
+            if (!SetProperty(ref _ncnnComputeMode, NcnnBackendSettings.SupportedComputeMode(value))) return;
+            OnPropertyChanged(nameof(IsNcnnVulkan));
+            OnPropertyChanged(nameof(IsNcnnCpu));
+            OnPropertyChanged(nameof(NcnnDeviceText));
+            OnPropertyChanged(nameof(NcnnDeviceHint));
+            EnsureDevices(force: true);
+            RefreshDetails(NcnnGpuIndex, force: true);
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
     [ObservableProperty] private NcnnDeviceInfo? _selectedNcnnDevice;
     [ObservableProperty] private int _ncnnGpuIndex;
 
@@ -423,16 +441,6 @@ public sealed partial class NcnnSettingsViewModel : ObservableObject
     partial void OnUseNcnnYoloChanged(bool value)
     {
         OnPropertyChanged(nameof(EffectiveCombinationText));
-        Changed?.Invoke(this, EventArgs.Empty);
-    }
-
-    partial void OnNcnnComputeModeChanged(NcnnComputeMode value)
-    {
-        OnPropertyChanged(nameof(IsNcnnVulkan));
-        OnPropertyChanged(nameof(NcnnDeviceText));
-        OnPropertyChanged(nameof(NcnnDeviceHint));
-        EnsureDevices(force: true);
-        RefreshDetails(NcnnGpuIndex, force: true);
         Changed?.Invoke(this, EventArgs.Empty);
     }
 

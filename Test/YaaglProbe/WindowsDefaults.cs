@@ -1,4 +1,6 @@
 using System.IO;
+using System.Text.Json;
+using BetterGenshinImpact.ViewModel.Pages.View;
 using System.Runtime.InteropServices;
 using BetterGenshinImpact.Core.Config;
 using BetterGenshinImpact.Helpers;
@@ -24,6 +26,21 @@ internal static class WindowsDefaults
             if (mode.ToString().ToCaptureMode() != expected || ((int)mode).ToString().ToCaptureMode() != expected)
                 throw new InvalidDataException($"Incorrect saved name or numeric value mapping for {mode}.");
         }
+        if (new NcnnConfig().ComputeMode != NcnnComputeMode.Vulkan)
+            throw new InvalidDataException("Windows did not retain Vulkan as the ncnn default.");
+        var imported = JsonSerializer.Deserialize<NcnnConfig>("""{"ComputeMode":0,"GpuIndex":2}""")!;
+        var settings = new NcnnSettingsViewModel(imported);
+        try
+        {
+            if (settings.NcnnComputeModeChoices.Select(choice => choice.Mode).ToArray() is not [NcnnComputeMode.Vulkan, NcnnComputeMode.Cpu]
+                || !settings.IsNcnnVulkan || settings.HasDraftChanges || settings.BuildDraft().EffectiveGpuIndex != 2)
+                throw new InvalidDataException("The native Windows settings lost the saved Vulkan preference.");
+            settings.NcnnComputeMode = NcnnComputeMode.Cpu;
+            if (!settings.IsNcnnCpu || settings.BuildDraft().EffectiveGpuIndex != -1 || imported.ComputeMode != NcnnComputeMode.Vulkan)
+                throw new InvalidDataException("The Windows CPU draft did not retain the separately saved Vulkan preference.");
+        }
+        finally { settings.Dispose(); }
+        Console.WriteLine("PASS native Windows ncnn Vulkan default, both selector choices, saved GPU index and independent CPU draft.");
         Console.WriteLine("PASS native BitBlt default, five saved Windows capture modes and MacWindow fallback, by name and by value.");
         var device = User32.GetDC(IntPtr.Zero);
         try
