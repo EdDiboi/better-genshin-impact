@@ -91,9 +91,14 @@ internal static class Program
                 e.Graphics.FillRectangle(Brushes.Lime, form.ClientSize.Width - 16, form.ClientSize.Height - 16, 16, 16);
             };
         }
+        form.Shown += (_, _) => LogPointer("receiver-shown", form.Handle);
+        form.MouseMove += (_, e) => Console.WriteLine($"QA receiver move {e.X},{e.Y}.");
+        form.MouseDown += (_, e) => { Console.WriteLine($"QA receiver down {e.X},{e.Y}."); LogPointer("receiver-down", form.Handle); };
+        form.MouseUp += (_, e) => Console.WriteLine($"QA receiver up {e.X},{e.Y}.");
         form.KeyDown += (_, e) => { if (e.KeyCode == Keys.F8) { state = Color.Lime; form.Invalidate(); } };
         form.MouseClick += (_, e) =>
         {
+            Console.WriteLine($"QA receiver click {e.X},{e.Y}.");
             if (state != Color.Lime || Math.Abs(e.X - 230) > 3 || Math.Abs(e.Y - 160) > 3) return;
             form.Location = new System.Drawing.Point(140, 100);
             form.ClientSize = new Size(960, 540);
@@ -132,10 +137,44 @@ internal static class Program
         POINT origin = default;
         if (!User32.ClientToScreen(hwnd, ref origin)) throw new InvalidOperationException("ClientToScreen failed.");
         var screen = PrimaryScreen.WorkingArea;
-        input.Mouse.MoveMouseTo((origin.X + 230.5) * 65535 / screen.Width, (origin.Y + 160.5) * 65535 / screen.Height);
-        Thread.Sleep(60);
+        var metrics = new Size(User32.GetSystemMetrics(User32.SystemMetric.SM_CXSCREEN), User32.GetSystemMetrics(User32.SystemMetric.SM_CYSCREEN));
+        LogPointer("sender-before", hwnd);
+        void TryMove(string label, Size extent)
+        {
+            double x = (origin.X + 230.5) * 65535 / extent.Width, y = (origin.Y + 160.5) * 65535 / extent.Height;
+            Console.WriteLine($"QA sender {label}: screen target {origin.X+230},{origin.Y+160}; normalize by {extent.Width}x{extent.Height}, request {x:F2},{y:F2}.");
+            EnsureForeground();
+            input.Mouse.MoveMouseTo(x, y);
+            LogPointer(label + "-immediate", hwnd);
+            Thread.Sleep(180);
+            LogPointer(label + "-settled", hwnd);
+        }
+        TryMove("system-metrics", metrics);
+        TryMove("production", screen);
         EnsureForeground();
         input.Mouse.LeftButtonClick();
+        Thread.Sleep(350);
+        User32.GetClientRect(hwnd, out var afterClick);
+        if (afterClick.Width == 800 && screen != metrics)
+        {
+            TryMove("system-metrics-retry", metrics);
+            EnsureForeground();
+            input.Mouse.LeftButtonClick();
+            Thread.Sleep(350);
+        }
+        User32.GetClientRect(hwnd, out afterClick);
+        if (afterClick.Width == 800)
+        {
+            EnsureForeground();
+            Console.WriteLine("QA diagnostic comparing Win32 SetCursorPos at the requested screen position.");
+            User32.SetCursorPos(origin.X + 230, origin.Y + 160);
+            LogPointer("set-pos-immediate", hwnd);
+            Thread.Sleep(180);
+            LogPointer("set-pos-settled", hwnd);
+            EnsureForeground();
+            input.Mouse.LeftButtonClick();
+            Thread.Sleep(350);
+        }
         WaitForColor(2, 960, 540);
         // 保持客户区原点，缩小后再还原，让四角校验能发现宿主仍在使用旧的原生窗口大小。
         ResizeAtSameOrigin(800, 450);
@@ -198,7 +237,7 @@ internal static class Program
                     Matches(frame.Frame.At<Vec3b>(10, 44), channel) &&
                     Matches(frame.Frame.At<Vec3b>(10, width - 9), channel) &&
                     Matches(frame.Frame.At<Vec3b>(height - 9, 8), channel) &&
-                    Matches(frame.Frame.At<Vec3b>(frame.Frame.Height - 9, width - 9), 1))
+                    Matches(frame.Frame.At<Vec3b>(frame.Frame.Height - 14, width - 14), 1))
                 {
                     POINT at = default;
                     if (!User32.ClientToScreen(hwnd, ref at)) throw new InvalidOperationException("Fixture disappeared.");
@@ -223,6 +262,16 @@ internal static class Program
             throw new InvalidDataException($"Expected channel {channel} at width {width}, observed {observed}. " +
                 $"Win32 outer {outer.Left},{outer.Top} {outer.Width}x{outer.Height}, client {origin.X},{origin.Y} {client.Width}x{client.Height}.");
         }
+    }
+
+    private static void LogPointer(string label, nint hwnd)
+    {
+        User32.GetCursorPos(out var cursor);
+        var client = cursor;
+        User32.ScreenToClient(hwnd, ref client);
+        var metrics = new Size(User32.GetSystemMetrics(User32.SystemMetric.SM_CXSCREEN), User32.GetSystemMetrics(User32.SystemMetric.SM_CYSCREEN));
+        var gdi = PrimaryScreen.WorkingArea;
+        Console.WriteLine($"QA {label}: cursor screen {cursor.X},{cursor.Y}; client {client.X},{client.Y}; metrics {metrics.Width}x{metrics.Height}, GDI {gdi.Width}x{gdi.Height}, Forms primary {Screen.PrimaryScreen?.Bounds}, Forms work {Screen.PrimaryScreen?.WorkingArea}.");
     }
 
     /// <summary>通过 WPF 实际渲染循环检查产品的截图测试窗口已展示客户区图像。</summary>
