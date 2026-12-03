@@ -1,12 +1,15 @@
 using System.IO;
 using System.Reflection;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using BetterGenshinImpact;
+using BetterGenshinImpact.Core.Config;
 using BetterGenshinImpact.Platform.Wine;
 using BetterGenshinImpact.View;
 using BetterGenshinImpact.View.Pages;
+using BetterGenshinImpact.ViewModel.Pages.View;
 using Fischless.GameCapture;
 using Wpf.Ui;
 using Wpf.Ui.Violeta.Controls;
@@ -47,6 +50,7 @@ internal static class LayoutFixture
             || !page.ViewModel.ModeNames.Any(item => item.EnumName == nameof(CaptureModes.MacWindow)))
             throw new InvalidDataException("The home page did not expose the macOS capture backend.");
         CheckLayout(page, 1024, 640);
+        VerifyNcnnSettings();
 
         // 使用可见的独立所有者，避免触发主窗体的 LoadedCommand 和后台任务。
         var owner = new Window
@@ -71,6 +75,33 @@ internal static class LayoutFixture
         dialog.Close();
         owner.Close();
         Console.WriteLine("PASS packaged WPF resources, main HWND, home layout, capture selector, Unicode toast and dialog.");
+    }
+
+    /// <summary>验证首次启动、迁移 Windows 配置和恢复默认时均使用 CPU，避免原生 Vulkan 枚举终止 Wine。</summary>
+    private static void VerifyNcnnSettings()
+    {
+        if (new NcnnConfig().ComputeMode != NcnnComputeMode.Cpu)
+            throw new InvalidDataException("Fresh YAAGL ncnn settings did not select CPU.");
+
+        var imported = JsonSerializer.Deserialize<NcnnConfig>("""{"ComputeMode":0,"GpuIndex":2}""")!;
+        var settings = new NcnnSettingsViewModel(imported);
+        try
+        {
+            if (settings.NcnnComputeModeChoices is not [{ Mode: NcnnComputeMode.Cpu }] || !settings.IsNcnnCpu
+                || NcnnBackendSettings.FromConfig(imported).EffectiveGpuIndex != -1)
+                throw new InvalidDataException("Imported Vulkan settings did not select the CPU in the UI and model runtime.");
+
+            settings.Activate();
+            settings.NcnnComputeMode = NcnnComputeMode.Vulkan;
+            settings.ResetToDefault();
+            if (!settings.IsNcnnCpu || settings.BuildDraft().EffectiveGpuIndex != -1 || imported.ComputeMode != NcnnComputeMode.Vulkan)
+                throw new InvalidDataException("Resetting ncnn settings changed the CPU mode or the imported preference.");
+        }
+        finally
+        {
+            settings.Dispose();
+        }
+        Console.WriteLine("PASS ncnn CPU settings activation, imported Vulkan configuration and reset.");
     }
 
     /// <summary>执行 WPF 测量、排列和模板实例化并确认视觉树已创建。</summary>
