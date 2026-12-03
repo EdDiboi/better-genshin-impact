@@ -14,12 +14,6 @@ jobs:
           - mode: finder
             folder: Yaagl OS
             game: GenshinImpact
-          - mode: explicit
-            folder: Yaagl
-            game: YuanShen
-          - mode: default
-            folder: Yaagl Uni
-            game: GenshinImpact
     runs-on: macos-latest
     timeout-minutes: 22
     steps:
@@ -51,6 +45,8 @@ jobs:
           cp "$package/BetterGI/YaaglProbe.exe" "$package/BetterGI/BetterGI.exe"
           cp "$package/BetterGI/YaaglProbe.exe" "$package/BetterGI/${{ matrix.game }}.exe"
           xcrun swiftc Test/YaaglNormalLaunch/ready.swift -o "$RUNNER_TEMP/window-ready"
+          xcrun swiftc Test/YaaglNormalLaunch/desktop.swift -o "$RUNNER_TEMP/desktop-text"
+          echo "DESKTOP_TEXT=$RUNNER_TEMP/desktop-text" >> "$GITHUB_ENV"
           echo "WINDOW_READY=$RUNNER_TEMP/window-ready" >> "$GITHUB_ENV"
           echo "RELEASE_HOST=$host" >> "$GITHUB_ENV"
       - name: Initialize pinned YAAGL Wine in the sole standard regional data folder

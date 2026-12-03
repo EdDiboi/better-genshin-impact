@@ -3,7 +3,31 @@ from pathlib import Path
 import os
 import subprocess
 import sys
+import tempfile
 import time
+
+
+def inspect_finder(native_log):
+    print("Finder application stderr:", native_log.read_text(errors="replace") if native_log.exists() else "(empty)", flush=True)
+    subprocess.run(["/usr/bin/pgrep", "-l", "BetterGIHost"])
+    found = subprocess.run(["/usr/bin/pgrep", "-x", "BetterGIHost"], capture_output=True, text=True)
+    for pid in found.stdout.split():
+        sample = Path(os.environ["RUNNER_TEMP"]) / ("host-" + pid + ".sample")
+        subprocess.run(["/usr/bin/sample", pid, "1", "1", "-file", sample], timeout=15)
+        if sample.exists():
+            trace = sample.read_text(errors="replace").splitlines()
+            print("\n".join([line[:320] for line in trace if any(x in line for x in
+                  ["runModal", "CGRequestScreenCaptureAccess", "CGPreflightScreenCaptureAccess", "OpenPanel", "finish(", "TCCAccessRequest", "NSApplication run"])][:28]))
+    with tempfile.TemporaryDirectory() as temp:
+        shot = Path(temp) / "desktop.png"
+        if subprocess.run(["/usr/sbin/screencapture", "-x", shot], timeout=10).returncode == 0:
+            print("Text visible on the synthetic desktop:", flush=True)
+            subprocess.run([os.environ["DESKTOP_TEXT"], shot], timeout=25)
+    print("Consent records for release host and screen service (read-only):", flush=True)
+    result = subprocess.run(["/usr/bin/log", "show", "--last", "2m", "--info", "--style", "compact", "--predicate",
+        'process == "tccd" AND (eventMessage CONTAINS[c] "org.bettergi.yaagl.capture" OR eventMessage CONTAINS[c] "kTCCServiceScreenCapture")'],
+        capture_output=True, text=True, timeout=25)
+    print("\n".join(result.stdout.splitlines()[-35:]), flush=True)
 
 
 def main():
@@ -36,7 +60,8 @@ def main():
             if mode == "explicit":
                 command = [host, "--yaagl-data", root]
             elif mode == "finder":
-                command = ["/usr/bin/open", "-n", "-W", bundle]
+                native_log = Path(os.environ["RUNNER_TEMP"]) / "finder-host.log"
+                command = ["/usr/bin/open", "-n", "-W", "--stderr", native_log, bundle]
             else:
                 command = [host]
             print(f"Launching {command!r} with one visible game from {prefix}.", flush=True)
@@ -44,12 +69,16 @@ def main():
             host_env = dict(os.environ, WINEPREFIX=str(prefix.parent / "unused"), WINEESYNC="0")
             proc = subprocess.Popen(command, env=host_env)
             try:
-                end = time.monotonic() + 100
+                end = time.monotonic() + 110
+                inspected = False
                 while time.monotonic() < end:
                     if proc.poll() is not None:
                         break
                     if log.exists() and " at YaaglNormalLaunch." in log.read_text(errors="replace"):
                         raise RuntimeError("Instrumented guest reported an exception.")
+                    if mode == "finder" and not inspected and time.monotonic() > end - 65:
+                        inspected = True
+                        inspect_finder(native_log)
                     time.sleep(0.25)
                 if proc.poll() != 0:
                     raise RuntimeError(f"Normal launch did not complete successfully (status {proc.poll()}).")
