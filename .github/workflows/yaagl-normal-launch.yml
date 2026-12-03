@@ -1,0 +1,81 @@
+name: YAAGL ordinary launcher paths
+on:
+  push:
+    branches: [test/yaagl-normal-launch]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  launch:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: finder
+            folder: Yaagl OS
+            game: GenshinImpact
+          - mode: explicit
+            folder: Yaagl
+            game: YuanShen
+          - mode: default
+            folder: Yaagl Uni
+            game: GenshinImpact
+    runs-on: macos-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: BetterGI-YAAGL-arm64-macos-latest
+          run-id: 47007097578
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.404
+      - name: Keep the signed f9eb1621 app and production assemblies, substitute only the disposable Windows entries
+        run: |
+          sw_vers
+          test "$(uname -m)" = arm64
+          package="$RUNNER_TEMP/BetterGI for YAAGL"
+          archive="$RUNNER_TEMP/BetterGI-YAAGL-arm64.zip"
+          shasum -a 256 "$archive"
+          ditto -x -k "$archive" "$RUNNER_TEMP"
+          app="$package/BetterGI for YAAGL.app"
+          host="$app/Contents/MacOS/BetterGIHost"
+          codesign --verify --strict "$app"
+          shasum -a 256 "$host" "$package/BetterGI/BetterGI.dll"
+          dotnet build Test/YaaglNormalLaunch/LaunchProbe.csproj -c Release -p:EnableWindowsTargeting=true \
+            "-p:DiagnosticPayload=$package/BetterGI" -o "$RUNNER_TEMP/instrumented"
+          cp "$RUNNER_TEMP/instrumented/YaaglProbe.dll" "$package/BetterGI/YaaglProbe.dll"
+          cp "$package/BetterGI/YaaglProbe.exe" "$package/BetterGI/BetterGI.exe"
+          cp "$package/BetterGI/YaaglProbe.exe" "$package/BetterGI/${{ matrix.game }}.exe"
+          xcrun swiftc Test/YaaglNormalLaunch/ready.swift -o "$RUNNER_TEMP/window-ready"
+          echo "WINDOW_READY=$RUNNER_TEMP/window-ready" >> "$GITHUB_ENV"
+          echo "RELEASE_HOST=$host" >> "$GITHUB_ENV"
+      - name: Initialize pinned YAAGL Wine in the sole standard regional data folder
+        run: |
+          root="$HOME/Library/Application Support/${{ matrix.folder }}"
+          test ! -e "$root"
+          mkdir -p "$root/wineprefix"
+          curl -fLsS --retry 3 https://github.com/yaagl/anime-game-wine/releases/download/wine-11.0-signed/wine-devel-11.0-osx64-signed.tar.xz -o "$RUNNER_TEMP/wine.tar.xz"
+          echo '4ebba536115e937c3826fa5808dbed50cd5e91c8454999b54cbe0cd2a43d8b4c  wine.tar.xz' | (cd "$RUNNER_TEMP" && shasum -a 256 -c -)
+          tar -xf "$RUNNER_TEMP/wine.tar.xz" -C "$root"
+          wine="$root/wine/bin/wine64"
+          if [[ ! -x "$wine" ]]; then wine="$root/wine/bin/wine"; fi
+          export WINEPREFIX="$root/wineprefix" WINEESYNC=1
+          WINEDLLOVERRIDES='mscoree,mshtml=' "$wine" wineboot -i
+          python3 - "$root/wine/bin/wineserver" <<'PY'
+          import subprocess, sys
+          try:
+              subprocess.run([sys.argv[1], "-w"], timeout=45, check=True)
+          except subprocess.TimeoutExpired:
+              subprocess.run([sys.argv[1], "-k"], timeout=15, check=True)
+              subprocess.run([sys.argv[1], "-w"], timeout=30, check=True)
+          PY
+          echo "YAAGL_ROOT=$root" >> "$GITHUB_ENV"
+      - name: Reject incomplete setups and zero or duplicate title matches before any guest launches
+        if: matrix.mode == 'default'
+        run: python3 Test/YaaglNormalLaunch/preflight.py "$RELEASE_HOST" "$YAAGL_ROOT"
+      - name: Run the normal native launcher and verify first-run restart and canonical process discovery
+        run: python3 Test/YaaglNormalLaunch/launch.py "$RELEASE_HOST" "$YAAGL_ROOT" "${{ matrix.mode }}"
