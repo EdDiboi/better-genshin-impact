@@ -11,6 +11,7 @@ internal static partial class UrlProtocolHelper
     public const string ProtocolUserKey = @"HKEY_CURRENT_USER\" + ProtocolUserSubKey;
     public const string ProtocolUserSubKey = @"Software\Classes\";
     public const string ProtocolName = "BetterGI";
+    private const string ProtocolUserSchemeSubKey = ProtocolUserSubKey + ProtocolName;
 
     public static RegistryHive RegistryHive { get; set; } = RegistryHive.CurrentUser;
 
@@ -32,10 +33,7 @@ internal static partial class UrlProtocolHelper
         else
         {
             using RegistryKey keyUser = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
-            using RegistryKey keyUserSub = keyUser.OpenSubKey(ProtocolUserSubKey)!;
-            RegistryKey? keyScheme = keyUserSub.OpenSubKey(ProtocolName);
-
-            return keyScheme;
+            return keyUser.OpenSubKey(ProtocolUserSchemeSubKey);
         }
     }
 
@@ -51,10 +49,7 @@ internal static partial class UrlProtocolHelper
         else
         {
             using RegistryKey keyUser = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
-            using RegistryKey keyUserSub = keyUser.OpenSubKey(ProtocolUserSubKey, true)!;
-            RegistryKey keyScheme = keyUserSub.CreateSubKey(ProtocolName);
-
-            return keyScheme;
+            return keyUser.CreateSubKey(ProtocolUserSchemeSubKey);
         }
     }
 
@@ -157,14 +152,7 @@ internal static partial class UrlProtocolHelper
         }
         {
             using RegistryKey keyUser = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
-            using RegistryKey keyUserSub = keyUser.OpenSubKey(ProtocolUserSubKey)!;
-            using RegistryKey? keyScheme = keyUserSub.OpenSubKey(ProtocolName, true);
-
-            if (keyScheme != null)
-            {
-                keyScheme.Close();
-                keyUserSub.DeleteSubKeyTree(ProtocolName);
-            }
+            keyUser.DeleteSubKeyTree(ProtocolUserSchemeSubKey, throwOnMissingSubKey: false);
         }
     }
 
