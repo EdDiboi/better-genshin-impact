@@ -24,10 +24,11 @@ public class NcnnBackendInferenceTests
     private static bool ShimAvailable() => NcnnShim.IsSupported();
 
     [Fact]
-    public void Shim_IsSupported_InStandardNativeLayout()
+    public void Shim_IsSupported_InBuildOrPublishLayout()
     {
-        var dll = Path.Combine(AppContext.BaseDirectory, "runtimes", "win-x64", "native", "ncnn_shim.dll");
-        Assert.True(File.Exists(dll), $"ncnn_shim.dll 不在标准原生布局: {dll}");
+        var buildDll = Path.Combine(AppContext.BaseDirectory, "runtimes", "win-x64", "native", "ncnn_shim.dll");
+        var publishedDll = Path.Combine(AppContext.BaseDirectory, "ncnn_shim.dll");
+        Assert.True(File.Exists(buildDll) || File.Exists(publishedDll), "构建和发布目录均缺少 ncnn_shim.dll");
         Assert.True(ShimAvailable(), "ncnn_shim.dll 存在但加载失败");
     }
 

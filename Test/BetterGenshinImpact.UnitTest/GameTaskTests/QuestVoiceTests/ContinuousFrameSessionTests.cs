@@ -62,10 +62,11 @@ public sealed class ContinuousFrameSessionTests
         await f.Frame(5, 2600); var confirmation = await f.Ocr.NextAsync();
         Assert.Equal(5, confirmation.Frame.Sequence);
         confirmation.Complete("我们明天一起去远方看风景");
-        await f.EventAsync(ContinuousFrameEventKind.CandidateAccepted, 5);
+        var accepted = await f.EventAsync(ContinuousFrameEventKind.CandidateAccepted, 5);
         Assert.True(first.Token.IsCancellationRequested);
-        Assert.Equal(2, f.Session.Snapshot.SemanticGeneration);
-        Assert.Equal(1, f.Session.Snapshot.Revision);
+        // 事件携带已接受的代际；快照在事件处理完成后才发布。
+        Assert.Equal(2, accepted.SemanticGeneration);
+        Assert.Equal(1, accepted.Revision);
     }
 
     /// <summary>逗号交替复用首次语音所有权。</summary>
