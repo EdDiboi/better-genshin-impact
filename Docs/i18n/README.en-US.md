@@ -2,7 +2,7 @@
 
 [简体中文](../../README.md) | English
 
-This fork runs BetterGI alongside Genshin Impact on Apple Silicon Macs. Launch the game through YAAGL, then open **BetterGI for YAAGL.app**. The companion captures the game window through macOS ScreenCaptureKit and runs BetterGI in the same Wine environment for image recognition, scripts, and keyboard and mouse input.
+This fork runs BetterGI alongside Genshin Impact on Apple Silicon Macs. You can open **BetterGI for YAAGL.app** before launching Genshin through YAAGL. Once the game window appears, the companion captures it through macOS ScreenCaptureKit and runs BetterGI in the same Wine environment for image recognition, scripts, and keyboard and mouse input.
 
 **[Download the Mac package](https://github.com/EdDiboi/better-genshin-impact/actions/workflows/yaagl-macos.yml?query=branch%3Arefactor%2F20260930)** · [Detailed installation guide](../../Platforms/YAAGL/README.md#installation) · [Compatibility](../../Platforms/YAAGL/README.md#verification-and-limits)
 
@@ -10,7 +10,7 @@ This fork runs BetterGI alongside Genshin Impact on Apple Silicon Macs. Launch t
 
 1. On an **Apple Silicon Mac running macOS 15 or later**, install YAAGL and Rosetta. Select **Wine 11.0 DXMT (signed, with patches)** in YAAGL, then start Genshin Impact and enter the game. [Get YAAGL](https://github.com/yaagl/yet-another-anime-game-launcher)
 2. Sign in to GitHub, follow the download link above, and open a successful run. Under **Artifacts**, download **BetterGI-YAAGL-arm64-macos-latest**. Unzip the download and the `BetterGI-YAAGL-arm64.zip` inside it. Place the extracted folder somewhere writable, such as `~/Applications/`, and keep the app beside its `BetterGI` folder.
-3. Leave the game window visible on your primary display and open **BetterGI for YAAGL.app**. Grant access in **System Settings → Privacy & Security → Screen & System Audio Recording**. Quit and reopen the app if macOS asks.
+3. Open **BetterGI for YAAGL.app**. If the game is closed, start it through YAAGL and leave its window visible on your primary display. BetterGI opens automatically when the game window appears. Grant access in **System Settings → Privacy & Security → Screen & System Audio Recording**. Quit and reopen the app if macOS asks.
 4. On BetterGI’s Home page, select **macOS ScreenCaptureKit**, then open **Test Image Capture** and select the game window. Check that the mini-map and HUD edges in the preview line up with the game. Return focus to the game before starting a task.
 
 ## Update BetterGI

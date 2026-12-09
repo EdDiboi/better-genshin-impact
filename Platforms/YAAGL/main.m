@@ -5,6 +5,9 @@ static NSString *const fixtureTitle = @"BetterGI YAAGL test window";
 static const int restartCode = 75;
 static BOOL testing;
 static NSTask *fixture, *betterGI;
+static NSWindow *waitingWindow;
+static NSTextField *waitingMessage;
+static id waitingCloseObserver;
 
 static void finish(int code, NSString *message) {
     if (fixture.running) [fixture terminate];
@@ -104,30 +107,94 @@ static NSTask *launch(NSURL *root, NSURL *payload, NSString *exe, NSArray *args,
     return task;
 }
 
+static void showWaitingWindow(NSString *message) {
+    if (waitingWindow) {
+        waitingMessage.stringValue = message;
+        return;
+    }
+
+    waitingWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 440, 132)
+        styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
+    waitingWindow.title = @"BetterGI for YAAGL";
+    waitingWindow.releasedWhenClosed = NO;
+    NSTextField *heading = [NSTextField labelWithString:@"Waiting for Genshin Impact"];
+    heading.font = [NSFont boldSystemFontOfSize:NSFont.systemFontSize];
+    waitingMessage = [NSTextField wrappingLabelWithString:message];
+    NSStackView *body = [NSStackView stackViewWithViews:@[heading, waitingMessage]];
+    body.orientation = NSUserInterfaceLayoutOrientationVertical;
+    body.alignment = NSLayoutAttributeLeading;
+    body.spacing = 8;
+    body.translatesAutoresizingMaskIntoConstraints = NO;
+    NSView *content = waitingWindow.contentView;
+    [content addSubview:body];
+    [NSLayoutConstraint activateConstraints:@[
+        [body.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:24],
+        [body.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-24],
+        [body.centerYAnchor constraintEqualToAnchor:content.centerYAnchor],
+        [waitingMessage.widthAnchor constraintEqualToAnchor:body.widthAnchor]
+    ]];
+    waitingCloseObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillCloseNotification
+        object:waitingWindow queue:nil usingBlock:^(NSNotification *notification __attribute__((unused))) {
+            finish(0, nil);
+        }];
+    [waitingWindow center];
+    [NSApp activateIgnoringOtherApps:YES];
+    [waitingWindow makeKeyAndOrderFront:nil];
+}
+
+static void closeWaitingWindow(void) {
+    if (!waitingWindow) return;
+    [NSNotificationCenter.defaultCenter removeObserver:waitingCloseObserver];
+    waitingCloseObserver = nil;
+    [waitingWindow close];
+    waitingWindow = nil;
+    waitingMessage = nil;
+}
+
+static void attach(NSURL *root, NSURL *payload, int attempts);
+
+static void retryAttach(NSURL *root, NSURL *payload, int attempts) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        attach(root, payload, attempts);
+    });
+}
+
 static void attach(NSURL *root, NSURL *payload, int attempts) {
+    if (!testing && !CGPreflightScreenCaptureAccess()) {
+        showWaitingWindow(@"Allow BetterGI for YAAGL in System Settings → Privacy & Security → Screen & System Audio Recording. Reopen the app if macOS asks you to.");
+        retryAttach(root, payload, attempts);
+        return;
+    }
     [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
         completionHandler:^(SCShareableContent *content, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (error) finish(1, error.localizedDescription);
+            if (error && testing) finish(1, error.localizedDescription);
             NSMutableArray<SCWindow *> *matches = [NSMutableArray array];
-            for (SCWindow *window in content.windows) {
+            for (SCWindow *window in (error ? nil : content.windows)) {
                 BOOL match = testing ? [window.title isEqualToString:fixtureTitle]
                     : [@[@"Genshin Impact", @"原神"] containsObject:window.title ?: @""];
                 if (match && window.windowLayer == 0) [matches addObject:window];
             }
-            if (!matches.count && testing && attempts > 0 && fixture.running) {
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-                    attach(root, payload, attempts - 1);
-                });
+            // YAAGL waits for its Wine server to stop before launching the game.
+            // Keep only the native window open until the game is visible.
+            if (!testing && matches.count != 1) {
+                showWaitingWindow(matches.count > 1
+                    ? @"Leave one Genshin Impact window visible. BetterGI will open automatically."
+                    : @"Launch Genshin Impact through YAAGL and leave its window visible. BetterGI will open automatically.");
+                retryAttach(root, payload, attempts);
                 return;
             }
-            if (matches.count != 1) finish(1, testing ? @"Expected exactly one visible fixture window."
-                : @"Start Genshin Impact through YAAGL and leave exactly one game window visible, then reopen BetterGI.");
+            if (!matches.count && testing && attempts > 0 && fixture.running) {
+                retryAttach(root, payload, attempts - 1);
+                return;
+            }
+            if (matches.count != 1) finish(1, @"Expected exactly one visible fixture window.");
             if (testing) fprintf(stderr, "Selected ScreenCaptureKit window %u, frame %s.\n", matches.firstObject.windowID,
                                  NSStringFromRect(matches.firstObject.frame).UTF8String);
             NSError *serverError = nil;
             NSDictionary *env = StartCaptureServer(matches.firstObject, testing, &serverError);
             if (!env) finish(1, serverError.localizedDescription);
+            closeWaitingWindow();
             betterGI = launch(root, payload, testing ? @"YaaglProbe.exe" : @"BetterGI.exe",
                               testing ? @[@"--restart-probe"] : @[], env);
 
@@ -176,10 +243,12 @@ int main(int argc, const char *argv[]) {
             if (![NSFileManager.defaultManager isWritableFileAtPath:payload.path] ||
                 ![NSFileManager.defaultManager fileExistsAtPath:child(payload, @"BetterGI.exe").path])
                 finish(1, @"Move the extracted package to a writable folder and select its BetterGI directory.");
-            if (!CGPreflightScreenCaptureAccess() && (testing || !CGRequestScreenCaptureAccess()))
-                finish(testing ? 77 : 1, @"Allow BetterGI for YAAGL in System Settings → Privacy & Security → Screen & System Audio Recording, then reopen it.");
+            if (!CGPreflightScreenCaptureAccess()) {
+                if (testing) finish(77, @"Allow BetterGI for YAAGL in System Settings → Privacy & Security → Screen & System Audio Recording, then reopen it.");
+                (void)CGRequestScreenCaptureAccess();
+            }
             if (testing) fixture = launch(root, payload, @"YaaglProbe.exe", @[action == TestDirect3D ? @"--window-d3d" : @"--window"], @{});
-            attach(root, payload, 45);
+            attach(root, payload, testing ? 45 : 0);
         });
         [NSApp run];
     }
