@@ -51,11 +51,10 @@ public partial class ScriptRepoWindow
 
     // 选中的渠道
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowOfficialBrowserCatalog))]
     private RepoChannel? _selectedRepoChannel;
 
-    /// <summary>YAAGL 下仅在选择官方渠道时提供明确的在线仓库入口。</summary>
-    public bool ShowOfficialBrowserCatalog => MacWindowCapture.IsAvailable
+    /// <summary>YAAGL 的官方仓库在系统浏览器中打开，避免依赖内嵌 WebView2。</summary>
+    private bool UseOfficialBrowserCatalog => MacWindowCapture.IsAvailable
         && SelectedRepoChannel != null && ScriptRepoUpdater.RepoChannels.ContainsKey(SelectedRepoChannel.Name);
 
     // 控制仓库地址是否只读
@@ -353,6 +352,20 @@ public partial class ScriptRepoWindow
     [RelayCommand]
     private async Task OpenLocalScriptRepo()
     {
+        if (UseOfficialBrowserCatalog)
+        {
+            // 在线仓库的订阅仍从本地官方副本导入，首次打开时先准备索引。
+            var index = Path.Combine(ScriptRepoUpdater.CenterRepoPath, "repo.json");
+            if (!File.Exists(index))
+            {
+                await UpdateRepo();
+                if (!IsLoaded || !File.Exists(index)) return;
+            }
+
+            OpenOfficialBrowserCatalog();
+            return;
+        }
+
         // 检查是否需要提示用户更新仓库
         var shouldContinue = await CheckAndPromptRepoUpdate();
         if (shouldContinue)
@@ -364,7 +377,6 @@ public partial class ScriptRepoWindow
     }
 
     /// <summary>在 Mac 默认浏览器中打开官方脚本仓库。关闭对话框后，主窗口可以处理订阅剪贴板。</summary>
-    [RelayCommand]
     private void OpenOfficialBrowserCatalog()
     {
         try

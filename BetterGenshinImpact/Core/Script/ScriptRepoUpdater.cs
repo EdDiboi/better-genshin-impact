@@ -2608,7 +2608,9 @@ public partial class ScriptRepoUpdater : Singleton<ScriptRepoUpdater>
         {
             // 获取所有可用路径
             var allAvailablePaths = new HashSet<string>();
-            var repoJsonPath = Directory.GetFiles(CenterRepoPath, "repo.json", SearchOption.AllDirectories).FirstOrDefault();
+            var repoJsonPath = Directory.Exists(CenterRepoPath)
+                ? Directory.EnumerateFiles(CenterRepoPath, "repo.json", SearchOption.AllDirectories).FirstOrDefault()
+                : null;
             if (!string.IsNullOrEmpty(repoJsonPath))
             {
                 var jsonContent = File.ReadAllText(repoJsonPath);
