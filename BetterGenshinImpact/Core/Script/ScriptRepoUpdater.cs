@@ -61,8 +61,8 @@ public partial class ScriptRepoUpdater : Singleton<ScriptRepoUpdater>
     /// </summary>
     private readonly SemaphoreSlim _repoWriteLock = new(1, 1);
 
-    /// <summary>确认框关闭时主窗体会再次激活，避免在本次订阅完成前重复处理剪贴板。</summary>
-    private int _clipboardImportInProgress;
+    /// <summary>剪贴板和仓库页面共用同一个订阅确认，避免主窗口重新激活时弹出重复窗口。</summary>
+    private int _scriptImportInProgress;
 
     /// <summary>
     /// 指示后台自动更新是否正在进行。
@@ -2155,24 +2155,14 @@ public partial class ScriptRepoUpdater : Singleton<ScriptRepoUpdater>
 
     public async Task ImportScriptFromClipboard(string clipboardText)
     {
-        if (!IsScriptImportUri(clipboardText) || Interlocked.CompareExchange(ref _clipboardImportInProgress, 1, 0) != 0)
-        {
-            return;
-        }
-
-        // 获取剪切板内容
         try
         {
             await ImportScriptFromUri(clipboardText, true);
         }
         catch (Exception e)
         {
-            // 剪切板内容可能获取会失败
+            // 剪贴板内容可能获取会失败
             Console.WriteLine(e);
-        }
-        finally
-        {
-            Volatile.Write(ref _clipboardImportInProgress, 0);
         }
     }
 
@@ -2182,17 +2172,19 @@ public partial class ScriptRepoUpdater : Singleton<ScriptRepoUpdater>
 
     public async Task ImportScriptFromUri(string uri, bool formClipboard)
     {
-        // 检查剪切板内容是否符合特定的URL格式
-        if (IsScriptImportUri(uri))
+        if (!IsScriptImportUri(uri) || Interlocked.CompareExchange(ref _scriptImportInProgress, 1, 0) != 0)
+            return;
+
+        try
         {
-            Debug.WriteLine($"脚本订购内容：{uri}");
-            // 执行相关操作
-            var pathJson = ParseUri(uri);
+            var pathJson = ParseUri(uri.TrimStart());
             if (!string.IsNullOrEmpty(pathJson))
             {
+                var mac = Fischless.GameCapture.MacOS.MacWindowCapture.IsAvailable;
                 var uiMessageBox = new Wpf.Ui.Controls.MessageBox
                 {
                     Title = "脚本订阅",
+                    Topmost = !mac,
                     Content =
                         $"检测到{(formClipboard ? "剪切板上存在" : "")}脚本订阅链接，解析后需要导入的脚本为：{pathJson}。\n是否导入并覆盖此文件或者文件夹下的脚本？",
                     CloseButtonText = "关闭",
@@ -2203,32 +2195,23 @@ public partial class ScriptRepoUpdater : Singleton<ScriptRepoUpdater>
                 uiMessageBox.SourceInitialized += (s, e) => WindowHelper.TryApplySystemBackdrop(uiMessageBox);
                 WindowHelper.CenterOnVisibleOwner(uiMessageBox);
 
-                var result = await uiMessageBox.ShowDialogAsync();
+                // Wine 的订阅窗口不能禁用主窗口，否则点击丢失时无法返回主窗口。
+                var result = await uiMessageBox.ShowDialogAsync(showAsDialog: !mac);
                 if (result == Wpf.Ui.Controls.MessageBoxResult.Primary)
                 {
                     await ImportScriptFromPathJson(pathJson);
                 }
-
-                // ContentDialog dialog = new()
-                // {
-                //     Title = "脚本订阅",
-                //     Content = $"检测到{(formClipboard ? "剪切板上存在" : "")}脚本订阅链接，解析后需要导入的脚本为：{pathJson}。\n是否导入并覆盖此文件或者文件夹下的脚本？",
-                //     CloseButtonText = "关闭",
-                //     PrimaryButtonText = "确认导入",
-                // };
-                //
-                // var result = await dialog.ShowAsync();
-                // if (result == ContentDialogResult.Primary)
-                // {
-                //     await ImportScriptFromPathJson(pathJson);
-                // }
             }
 
-            if (formClipboard)
+            // 非模态窗口打开期间，用户可能已经复制了新内容。
+            if (formClipboard && Clipboard.ContainsText() && string.Equals(Clipboard.GetText(), uri, StringComparison.Ordinal))
             {
-                // 清空剪切板内容
                 Clipboard.Clear();
             }
+        }
+        finally
+        {
+            Volatile.Write(ref _scriptImportInProgress, 0);
         }
     }
 
