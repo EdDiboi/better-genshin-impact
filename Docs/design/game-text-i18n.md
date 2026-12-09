@@ -83,7 +83,7 @@ BetterGenshinImpact/GameTask/I18n/
 
 - 和 `User/I18n` 一样以 `None` + `CopyToOutputDirectory` 方式复制到输出目录，便于游戏更新文本后直接热修 JSON，不必重新编译。
 - 不放在 `User/I18n` 下，因为那里是 UI 文案和用户可编辑区域，混放会重新模糊两者的边界。
-- 不新增 `BetterGenshinImpact/Assets` 目录（遵守 `AGENTS.md` 约定）。
+- 不新增 `BetterGenshinImpact/Assets` 目录（遵守 `CONTRIBUTING.md` 约定）。
 
 ### 3.2 key 规则
 
@@ -231,7 +231,7 @@ public sealed class GameTextService
 实现要点：
 - **加载**：每种语言首次使用时懒加载，解析为 `FrozenDictionary<string, string>`，缓存在 `ConcurrentDictionary<string, Lazy<FrozenDictionary<string, string>>>` 中。表加载后不可变，多线程读取无需加锁。多实例场景下每个进程各自加载，无共享状态。
 - **文件损坏**：JSON 解析失败是唯一记录日志的情况（`Error`，每种语言只加载一次，因此最多一条），随后视为空表按上表回退，不抛异常，保证不会因为一个文件损坏而导致任务启动崩溃。
-- **序列化**：使用 Newtonsoft.Json（与 `I18nService` 一致，遵守 `AGENTS.md` 约定）。
+- **序列化**：使用 Newtonsoft.Json（与 `I18nService` 一致，遵守 `CONTRIBUTING.md` 约定）。
 - **注入**：与 `I18nService` 相同，提供 `Instance` 单例，同时在 `App.xaml.cs` 中 `services.AddSingleton(GameTextService.Instance)`。静态类 `Bv` 等不便注入的地方直接用 `Instance`，可注入的任务类优先使用构造注入。
 
 调用点改造前后对比：
@@ -289,7 +289,7 @@ string revival = GameTextService.Instance.Get(GameTextKeys.Common.Revive);
    - 新增 `GameTextKeys`、`GameTextService`，在 csproj 中配置 JSON 复制到输出目录，在 `App.xaml.cs` 中注册。
    - 逐个替换 45 处 `WithCultureGet` 调用为 `GameTextKeys` 常量，并按 3.5 为动态 key 加映射。
 3. **清理**
-   - 按 3.7 的清单删除；更新单元测试；在 `AGENTS.md` 中新增一条约定：“UI 文案用 `{i18n:T 简体原文}` / `I18nService`；与游戏客户端文字做匹配的文本用 `GameTextService` + `GameTextKeys`，写入 `GameTask/I18n/*.json`，key 使用英文语义标识”。
+   - 按 3.7 的清单删除；更新单元测试；在 `CONTRIBUTING.md` 中新增一条约定：“UI 文案用 `{i18n:T 简体原文}` / `I18nService`；与游戏客户端文字做匹配的文本用 `GameTextService` + `GameTextKeys`，写入 `GameTask/I18n/*.json`，key 使用英文语义标识”。
 
 ## 5. 测试
 

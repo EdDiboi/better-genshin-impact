@@ -365,7 +365,6 @@ public class FeatureMatcher
 
     /// <summary>
     /// https://github.com/tignioj/minimap/blob/main/matchmap/sifttest/sifttest5.py
-    /// Copilot 生成
     /// </summary>
     /// <returns></returns>
     private Point2f KnnMatch(KeyPoint[] trainKeyPoints, Mat trainDescriptors, Mat queryMat, Mat? queryMatMask = null,

@@ -134,7 +134,6 @@ public static class Feature2DExtensions
 
     /// <summary>
     /// https://github.com/tignioj/minimap/blob/main/matchmap/sifttest/sifttest5.py
-    /// Copilot 生成
     /// </summary>
     /// <returns></returns>
     public static Point2f KnnMatch(this Feature2D feature2D, KeyPoint[] trainKeyPoints, Mat trainDescriptors, Mat queryMat, Mat? queryMatMask = null,

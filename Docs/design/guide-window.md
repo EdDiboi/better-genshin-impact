@@ -962,7 +962,7 @@ services.AddView<GuideWindowSettingsPage, GuideWindowSettingsPageViewModel>();
 
 ## 14. 实现约束
 
-| 约定（AGENTS.md） | 本功能的做法 |
+| 约定（CONTRIBUTING.md） | 本功能的做法 |
 | --- | --- |
 | 新增窗口启用主题背景 | 小窗和字幕浮窗是透明叠加窗口，与 MaskWindow、HtmlMaskWindow、画中画相同，不能使用 Mica/Acrylic（与 `AllowsTransparency` 冲突）。窗口栏、菜单、提示用 WPF-UI 主题资源跟随深浅主题。这是对约定的例外，见 D8 |
 | 对话框 | 用 `ThemedMessageBox`；轻提示用 Toast 或小窗内的热键反馈 |
@@ -973,7 +973,7 @@ services.AddView<GuideWindowSettingsPage, GuideWindowSettingsPageViewModel>();
 | 资源 | 图标用 `ui:SymbolIcon`，不新增 `Assets` 目录 |
 | 键鼠时序 | 快捷键只操作网页，不向游戏发送输入；交互模式结束后把焦点还给游戏，如果之后有识图，至少等待 60 ms |
 | 代码规范 | 新增类、属性、方法写注释；一个文件一个主要类；可空类型标 `?`；私有字段 `_camelCase` |
-| 编译验证 | 只用 AGENTS.md 的编译命令验证，不启动主程序；界面与游戏内验收由人工完成 |
+| 编译验证 | 只用 CONTRIBUTING.md 的编译命令验证，不启动主程序；界面与游戏内验收由人工完成 |
 
 ## 15. 分步交付与验收
 

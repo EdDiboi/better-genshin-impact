@@ -476,7 +476,7 @@ public sealed class HotkeyService : IDisposable
 
 ## 6. 实施步骤
 
-每一步编译通过后再进行下一步，编译命令见 `AGENTS.md`。
+每一步编译通过后再进行下一步，编译命令见 `CONTRIBUTING.md`。
 
 1. **规则与控件**（不依赖后续步骤）：`HotKey` 规范名、`HotKeyRules`（此步键鼠监听仍禁止组合键）、`HotKeyTextBox` 改造与四处 XAML 绑定、按键宏和任务计划的校验改用 `HotKeyRules`。这一步解决 PageUp / PageDown 显示和输入法问题，以及 F5 无法设置。
 2. **监听与热键服务**：新增 `GlobalInputMonitor`、`HotkeyService`；迁移 `HotKeyPageViewModel`、`KeyMacroHotkeyHost`、`PuloniaTaskTriggerHost`、`QuickTeleportTrigger`；删除 `KeyboardHook`、`MouseHook` 和 `HotKeySettingModel` 的注册部分；`MouseKeyMonitor` 去掉热键分发和聊天预判；`HotKeyRules` 放开键鼠监听组合键。同步修改 `PuloniaTaskHotkeyTests` 中引用 `KeyboardHook` / `MouseHook` / `HotKeySettingModel.RegisterHotKey` 的用例。
@@ -485,7 +485,7 @@ public sealed class HotkeyService : IDisposable
 
 ## 7. 验证
 
-自动：每一步执行 `AGENTS.md` 中的编译命令；第 2 步后运行单元测试项目。
+自动：每一步执行 `CONTRIBUTING.md` 中的编译命令；第 2 步后运行单元测试项目。
 
 手动（需要用户在真实环境执行）：
 

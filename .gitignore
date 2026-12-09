@@ -49,14 +49,3 @@ github_actions_cache/
 !.idea/.idea.BetterGenshinImpact/.idea/icon.svg
 
 __pycache__/
-
-
-# Trae
-.trae/*
-!.trae/rules/
-!.trae/rules/**
-!.trae/skills/
-!.trae/skills/**
-
-# Claude
-.claude/*
