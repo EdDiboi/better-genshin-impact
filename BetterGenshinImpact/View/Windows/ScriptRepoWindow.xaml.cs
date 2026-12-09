@@ -53,8 +53,8 @@ public partial class ScriptRepoWindow
     [ObservableProperty]
     private RepoChannel? _selectedRepoChannel;
 
-    /// <summary>YAAGL 的官方仓库在系统浏览器中打开，避免依赖内嵌 WebView2。</summary>
-    private bool UseOfficialBrowserCatalog => MacWindowCapture.IsAvailable
+    /// <summary>YAAGL 使用本地官方索引浏览和订阅脚本。</summary>
+    private bool UseNativeCatalog => MacWindowCapture.IsAvailable
         && SelectedRepoChannel != null && ScriptRepoUpdater.RepoChannels.ContainsKey(SelectedRepoChannel.Name);
 
     // 控制仓库地址是否只读
@@ -352,9 +352,9 @@ public partial class ScriptRepoWindow
     [RelayCommand]
     private async Task OpenLocalScriptRepo()
     {
-        if (UseOfficialBrowserCatalog)
+        if (UseNativeCatalog)
         {
-            // 在线仓库的订阅仍从本地官方副本导入，首次打开时先准备索引。
+            // 首次打开时先准备本地索引。
             var index = Path.Combine(ScriptRepoUpdater.CenterRepoPath, "repo.json");
             if (!File.Exists(index))
             {
@@ -362,7 +362,9 @@ public partial class ScriptRepoWindow
                 if (!IsLoaded || !File.Exists(index)) return;
             }
 
-            OpenOfficialBrowserCatalog();
+            var catalog = new ScriptCatalogWindow { Owner = Owner };
+            Close();
+            catalog.Show();
             return;
         }
 
@@ -373,22 +375,6 @@ public partial class ScriptRepoWindow
             Config.ScriptRepoHintDotVisible = false;
             ScriptRepoUpdater.Instance.OpenLocalRepoInWebView();
             Close();
-        }
-    }
-
-    /// <summary>在 Mac 默认浏览器中打开官方脚本仓库。关闭对话框后，主窗口可以处理订阅剪贴板。</summary>
-    private void OpenOfficialBrowserCatalog()
-    {
-        try
-        {
-            var browser = new ProcessStartInfo("winebrowser.exe") { UseShellExecute = false };
-            browser.ArgumentList.Add("https://bgi.sh/");
-            using var process = Process.Start(browser);
-            Close();
-        }
-        catch (Exception ex)
-        {
-            ThemedMessageBox.Warning($"无法打开链接: {ex.Message}", "错误");
         }
     }
 
