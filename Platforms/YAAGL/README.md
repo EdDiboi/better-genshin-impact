@@ -68,10 +68,10 @@ Select the same map in the editor and in BetterGI. After stopping a recording, B
 
 ### Browse the official script repository
 
-1. Open **Script Repository** in BetterGI. Select the official CNB or GitHub channel and update its local copy. If Git is unavailable, use the dialog’s local ZIP import with the [official repository ZIP](https://r2-script.bettergi.com/github_mirror/main.zip).
-2. Choose **官方在线仓库（bgi.sh）** to open the official online catalog in your Mac browser. Select a script and click **Subscribe** to copy its subscription link. Return focus to BetterGI’s main window and review the import prompt. The link names entries in your local copy of the repository. For a large selection, subscribe in smaller groups. [Official catalog](https://bgi.sh/)
+1. Open **Script Repository** in BetterGI. Select the official CNB or GitHub channel. On first open, BetterGI downloads the official repository if the local copy is missing. If Git is unavailable, use the dialog’s local ZIP import with the [official repository ZIP](https://r2-script.bettergi.com/github_mirror/main.zip).
+2. Choose **Open Repository (打开仓库)** to open the official online catalog in your Mac browser. Select a script and click **Subscribe** to copy its subscription link. Return focus to BetterGI’s main window and review the import prompt. The link names entries in your local copy of the repository. For a large selection, subscribe in smaller groups. [Official catalog](https://bgi.sh/)
 
-A Linux Wine 10 test imported a repository ZIP and passed a host clipboard subscription through BetterGI’s real confirmation dialog. Confirming installed the Unicode-named script and saved one subscription. Cancelling preserved a local edit, and confirming a later copy restored the script. BetterGI uses its packaged MiSans font for this dialog and for toast notifications under the companion. The dedicated browser button appears for the official channels under the companion. **Open Repository** continues to use the embedded catalog. Custom repositories and embedded-only features still depend on WebView2.
+A Linux Wine 10 test imported a repository ZIP and passed a host clipboard subscription through BetterGI’s real confirmation dialog. Confirming installed the Unicode-named script and saved one subscription. Cancelling preserved a local edit, and confirming a later copy restored the script. BetterGI uses its packaged MiSans font for this dialog and for toast notifications under the companion. For official channels, **Open Repository** uses the Mac browser. Custom repositories and embedded-only features still depend on WebView2.
 
 ## Architecture and supported scope
 

@@ -256,7 +256,12 @@ public sealed class HttpSpeechProviderTests
         var port = ((IPEndPoint)source.LocalEndpoint).Port;
         var destinationPort = ((IPEndPoint)destination.LocalEndpoint).Port;
         using var provider = TtsProviderRegistry.Create("vits-simple-api");
-        var settings = Settings("vits-simple-api") with { TtsServiceUrl = new($"http://127.0.0.1:{port}/") };
+        // 给繁忙的 Wine CI 上的回环服务器留出调度时间，避免超时遮盖重定向拒绝。
+        var settings = Settings("vits-simple-api") with
+        {
+            TtsServiceUrl = new($"http://127.0.0.1:{port}/"),
+            Timeouts = new(5, 5, 10)
+        };
         var redirected = destination.AcceptTcpClientAsync();
         var synthesis = provider.SynthesizeAsync(settings, Request, null, default);
         using var request = await source.AcceptTcpClientAsync().WaitAsync(TimeSpan.FromSeconds(3));
