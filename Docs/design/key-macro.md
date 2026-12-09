@@ -117,7 +117,7 @@
 ### 4.4 脚本视图
 
 - `KeyMacroCodeBox` 继承现有的 `CodeBox`（AvalonEdit），提供行号、高亮、补全、错误标记。
-- 高亮规则在代码里定义，不新增 xshd 文件（AGENTS.md 禁止新增 `Assets` 目录）。
+- 高亮规则在代码里定义，不新增 xshd 文件（CONTRIBUTING.md 禁止新增 `Assets` 目录）。
 - 补全：输入字母时弹出指令列表，带一句说明；在 `keydown(`、`keyup(`、`keypress(` 的括号内弹出按键名；在 `click(`、`mousedown(`、`mouseup(` 的括号内弹出鼠标键名。
 - 实时校验：停止输入 300 ms 后解析。出错的行加浅红背景，出错的指令加红色波浪线。下方问题列表点击后跳到对应行。
 - 「插入按键」捕获框：按下一个键后，在光标处插入 `keypress(键名)`。

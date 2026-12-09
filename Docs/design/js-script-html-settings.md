@@ -537,7 +537,7 @@ public static readonly WebViewProfile ScriptSettings = new(WebViewEnvironments.A
 13. 旧版本 BetterGI 打开同一脚本：只显示基础表单，不报错。
 14. 深色和浅色主题下打开，页面的 `prefers-color-scheme` 与 BetterGI 主题一致。
 
-编译按 AGENTS.md 的编译验证命令执行；界面与游戏相关的验收由人工完成，不启动主程序。
+编译按 CONTRIBUTING.md 的编译验证命令执行；界面与游戏相关的验收由人工完成，不启动主程序。
 
 ## 15. 决策记录与待确认
 

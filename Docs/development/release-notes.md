@@ -1,9 +1,4 @@
----
-name: "release-note-generator"
-description: "基于 BetterGI 本地 git 历史和实际 diff，按 GitHub 已发布 Releases 的中文更新日志风格生成发布说明。用于生成 Release Note、版本更新日志、从上一个非 alpha 正式版本到 HEAD 的变更汇总；不得使用 git tag 作为版本依据。"
----
-
-# Release Note Generator
+# 发布说明编写指南
 
 基于本地 git 历史和实际代码 diff 生成 BetterGI 发布说明。发布说明的结构、分类和措辞应贴近 GitHub 已发布 Releases 的历史风格；生成具体内容时不依赖网络，所有变更信息从本地仓库获取。
 
@@ -218,11 +213,11 @@ commit 数量、PR 数量和作者数量都不等于日志条目数量。一个�
 
 ## 输出格式
 
-输出到 `.claude/documents/ReleaseNotes-<version>.md`（文件名 ASCII）。
+将草稿保存为 `Docs/tmp/ReleaseNotes-<version>.md`（文件名使用 ASCII）。
 
 输出文件的版本号规则：取边界版本号的**次版本号（minor）加 1**，补丁版本归零。即 `major.(minor+1).0`。例如边界为 `0.60.1`，输出版本号为 `0.61.0`。
 
-若用户明确指定版本号或发布主题，以用户指定为准；否则按上述规则推导。
+若已确定版本号或发布主题，使用已确定的值；否则按上述规则推导。
 
 ```markdown
 ## <version> <版本主题>

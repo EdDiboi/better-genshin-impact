@@ -46,7 +46,7 @@
 
 ## 编译验证
 
-禁止直接运行主程序进行测试或截图（包括启动 exe、`dotnet run` 或通过 IDE 启动）。主程序要求管理员权限，harness 无法通过启动 exe 完成模拟测试和截图感知，因此不要将启动主程序作为验证步骤。
+禁止直接运行主程序进行测试或截图（包括启动 exe、`dotnet run` 或通过 IDE 启动）。主程序要求管理员权限，自动验证无法通过启动 exe 完成模拟测试和截图检查，因此不要将启动主程序作为验证步骤。
 
 在仓库根目录执行以下命令，仅输出错误；退出码 0 表示成功，非 0 表示失败。编译通过即可，无需运行程序；若程序占用导致失败，停止验证并说明即可，无需继续尝试。
 
@@ -56,4 +56,4 @@ dotnet msbuild BetterGenshinImpact.sln -restore -p:Configuration=Debug -nologo -
 
 ## 代码审查
 
-仅在执行代码审查时，读取并遵循 [.agents/code-review.md](.agents/code-review.md)。
+仅在执行代码审查时，读取并遵循 [代码审查规则](Docs/development/code-review.md)。

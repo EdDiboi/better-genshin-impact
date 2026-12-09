@@ -1234,7 +1234,7 @@ WebView2 页面第一版跟随系统代理，不接入自定义代理：
 
 阶段按依赖和风险排序，每个阶段可以单独合并。阶段 1 先修复数据丢失风险；阶段 2 先让用户看到存储空间界面，后续阶段把各自的区域接进来。
 
-每个阶段完成后，按 AGENTS.md 在仓库根目录执行编译验证：
+每个阶段完成后，按 CONTRIBUTING.md 在仓库根目录执行编译验证：
 
 ```powershell
 dotnet msbuild BetterGenshinImpact.sln -restore -p:Configuration=Debug -nologo -tl:off -clp:ErrorsOnly
@@ -1253,7 +1253,7 @@ dotnet msbuild BetterGenshinImpact.sln -restore -p:Configuration=Debug -nologo -
 | 5. 缓存 | `IFileCache`、`CachePartitions`、`CacheMaintenanceService`、`IRemoteImageService`；迁移 5.5 中的用法；删除 `MemoryFileCache`；旧目录清单加入 `User/Cache/MemoryFileCache`、`User/Music/Artwork`；缓存分区登记为存储区域 | 缓存超过上限后自动降到 80%；地图上大量图标滚动时，内存中的图片数量不超过上限；清理某个分区后功能正常并重新下载 |
 | 5 的实施说明（已完成） | 与上一行的差异：`IFileCache` 只实现有调用方的方法，内存层改用带总量上限（64 MB）的 `MemoryCache`，内存条目与磁盘条目同时到期（见 5.2）；`IRemoteImageService` 以 `GetBytesAsync` 取代 `GetLocalFileAsync`，单张上限 20 MB（见 5.4）；`MapIconImageCache` 的程序内置图标（pack 资源和程序目录文件）不再写入磁盘缓存，直接解码保存在内存；在存储空间窗口清理缓存分区时同时清空内存层；缓存维护还会删除超过 1 小时的残留临时文件，记录文件写入失败时本进程内也不会重复执行；`User/Cache` 在清理后为空时一并删除；存储空间窗口新增"自动清理"卡片，提供缓存上限下拉框 | 编译通过；临时验证测试覆盖了并发只调用一次 factory、跨实例读磁盘、过期重新获取、空结果不缓存、大条目不进内存、调用方取消不影响共享获取、`RetainOnly` 与 `Remove`、分区存储区域与清理、维护的过期删除和上限淘汰、远程图片的请求合并和 512 张上限，并实际加载存储空间窗口检查分区行和下拉框绑定，验证后删除；地图图标的实际显示需在真实环境验收 |
 | 6. WebView2 | 环境定义与 Profile、环境入口、`WebViewSetup`、运行时提示；迁移 `WebpagePanel`、`HtmlMaskWindow`、`CloudWebHostWindow`、`WebViewInstanceStore`、实例管理窗口；`ProcessFailed` 处理；网页数据存储区域；旧目录清单加入 `WebView2Data/` | 全仓库只有环境入口调用 `CoreWebView2Environment.CreateAsync`；未安装运行时能看到说明并跳转下载页；以 dotnet 宿主启动时数据目录仍在 `Data/WebView2/`；云原神实例清理缓存后登录状态保留；在 `WebViewEnvironments` 中临时增加一个测试环境，能在存储空间窗口看到对应行，删除定义后其目录显示为"已不再使用的网页数据" |
-| 6 的实施说明（已完成） | 与上一行的差异：网页数据清理统一推迟到下次启动，未实现存活 WebView 的即时清理（见 8.5）；云原神实例的存储区域由 Service 层的 `CloudGameStorageAreaProvider` 登记，`LegacyStorageAreaProvider` 已删除；`IWebViewEnvironmentProvider` 增加 `ReportProcessFailed` 统一记录网页进程退出，`WebViewOptions` 增加 `ProcessCrashed`，由 `WebpagePanel` 隐藏网页并显示说明和"重新加载"（网页是原生窗口，提示不能叠在上面）；`WebpagePanel` 改为第一次加载或导航时初始化，导航请求等初始化完成后执行，初始化 Action 在首次导航之前调用；脚本仓库自己的 `NewWindowRequested` 处理已删除，统一只把 http、https 交给系统浏览器；HtmlMask 与软件内网页一样只在 Debug 下开启开发者工具；云原神页面进程退出时立即标记未就绪，并询问是否重新加载；`.agents/code-review.md` 加入第 14 节的检查项 | 编译通过；临时验证测试覆盖了定义校验、Profile 与缓存目录的存储区域、已不再使用的环境目录、云原神环境只能在同名实例进程创建、清理实例缓存后 Cookie 保留，并用真实 WebView2 初始化两个 Profile，确认 `ProfilePath` 与代码中的目录一致、同一环境只创建一次，验证后删除；运行时缺失提示、崩溃恢复和云原神实例的实际运行需在真实环境验收 |
+| 6 的实施说明（已完成） | 与上一行的差异：网页数据清理统一推迟到下次启动，未实现存活 WebView 的即时清理（见 8.5）；云原神实例的存储区域由 Service 层的 `CloudGameStorageAreaProvider` 登记，`LegacyStorageAreaProvider` 已删除；`IWebViewEnvironmentProvider` 增加 `ReportProcessFailed` 统一记录网页进程退出，`WebViewOptions` 增加 `ProcessCrashed`，由 `WebpagePanel` 隐藏网页并显示说明和"重新加载"（网页是原生窗口，提示不能叠在上面）；`WebpagePanel` 改为第一次加载或导航时初始化，导航请求等初始化完成后执行，初始化 Action 在首次导航之前调用；脚本仓库自己的 `NewWindowRequested` 处理已删除，统一只把 http、https 交给系统浏览器；HtmlMask 与软件内网页一样只在 Debug 下开启开发者工具；云原神页面进程退出时立即标记未就绪，并询问是否重新加载；`Docs/development/code-review.md` 加入第 14 节的检查项 | 编译通过；临时验证测试覆盖了定义校验、Profile 与缓存目录的存储区域、已不再使用的环境目录、云原神环境只能在同名实例进程创建、清理实例缓存后 Cookie 保留，并用真实 WebView2 初始化两个 Profile，确认 `ProfilePath` 与代码中的目录一致、同一环境只创建一次，验证后删除；运行时缺失提示、崩溃恢复和云原神实例的实际运行需在真实环境验收 |
 
 建议补充的单元测试（`Test/BetterGenshinImpact.UnitTest`）：
 
@@ -1281,7 +1281,7 @@ dotnet msbuild BetterGenshinImpact.sln -restore -p:Configuration=Debug -nologo -
 
 约束手段：
 
-- 在 `.agents/code-review.md` 中加入上表的检查项。
+- 在 `Docs/development/code-review.md` 中加入上表的检查项。
 - 本期不引入 `Microsoft.CodeAnalysis.BannedApiAnalyzers`，规范靠代码审查清单执行。以后如果违规反复出现，再考虑用它在 Infrastructure 之外禁止 `new HttpClient()`、`Path.GetTempPath()` 和 `CoreWebView2Environment.CreateAsync`。
 
 ## 15. 决策记录与待实测项
