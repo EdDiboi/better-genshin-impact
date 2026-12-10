@@ -97,7 +97,6 @@ static NSURL *chooseLauncher(void) {
 }
 
 static NSArray<NSString *> *const gameTitles = @[@"Genshin Impact", @"原神", @"YuanShen"];
-static NSArray<NSString *> *startArguments(void);
 static void enterPause(void);
 static void startUpdate(void);
 
@@ -140,7 +139,9 @@ static NSTask *launch(NSURL *root, NSURL *payload, NSString *exe, NSArray *args,
             dispatch_async(dispatch_get_main_queue(), ^{
                 int code = task.terminationStatus;
                 if (task.terminationReason == NSTaskTerminationReasonExit && code == restartCode) {
-                    betterGI = launch(root, payload, exe, testing ? @[@"--verify"] : startArguments(), bridge);
+                    gameWasOpen = NO;
+                    gameSeenSince = 0;
+                    betterGI = launch(root, payload, exe, testing ? @[@"--verify"] : @[], bridge);
                     return;
                 }
                 if (!testing && task.terminationReason == NSTaskTerminationReasonExit && code == updateCode) {
@@ -269,17 +270,15 @@ static BOOL gameOpen(void) {
     return gameWindowVisible() || (!CGPreflightScreenCaptureAccess() && gameProcessRunning());
 }
 
-// Start capture immediately when the game is already open.
-static NSArray<NSString *> *startArguments(void) {
-    return gameOpen() ? @[@"start"] : @[];
-}
-
 static void launchBetterGI(void) {
     paused = NO;
-    gameWasOpen = gameWindowVisible();
+    // Command-line tasks start capture themselves. Otherwise the watcher sends 'S' once BetterGI's control
+    // link is up, instead of passing "start", which BetterGI treats as a task and then skips its startup checks.
+    gameWasOpen = forwardedArguments.count > 0;
+    gameSeenSince = 0;
     stepAsideSince = 0;
     closeWaitingWindow();
-    NSArray *args = forwardedArguments.count ? forwardedArguments : startArguments();
+    NSArray *args = forwardedArguments.count ? forwardedArguments : @[];
     forwardedArguments = nil;
     betterGI = launch(yaaglRoot, payloadRoot, @"BetterGI.exe", args, bridgeEnvironment);
 }
