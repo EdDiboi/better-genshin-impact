@@ -393,7 +393,7 @@ static NSString *installUpdate(NSURL *archive, NSURL *staging) {
     if (status) return [@"The new app's signature is not valid. " stringByAppendingString:output];
 
     // Replace the program files and remove files the new build no longer ships, keeping the user's folders.
-    NSMutableArray *arguments = [@[@"-a", @"--delete"] mutableCopy];
+    NSMutableArray *arguments = [@[@"-a", @"--ignore-times", @"--delete"] mutableCopy];
     for (NSString *folder in userFolders) [arguments addObject:[NSString stringWithFormat:@"--exclude=/%@/", folder]];
     [arguments addObjectsFromArray:@[[newPayload.path stringByAppendingString:@"/"], [payloadRoot.path stringByAppendingString:@"/"]]];
     output = runTool(@"/usr/bin/rsync", arguments, &status);
