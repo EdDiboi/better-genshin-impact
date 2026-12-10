@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Documents;
@@ -60,6 +61,9 @@ namespace BetterGenshinImpact.Platform.Wine
                 // YAAGL 前缀可能没有 Segoe UI；提示控件在独立弹出层中，无法继承主窗体的 MiSans。
                 if (MacWindowCapture.IsAvailable && Application.Current is App app)
                 {
+                    // 点击游戏画面时 macOS 的活动程序与 Wine 的前台窗口保持一致
+                    MacOverlayFocus.Register(app);
+
                     var font = (FontFamily)app.FindResource("TextThemeFontFamily");
                     app.Resources["ContentControlThemeFontFamily"] = font;
 
@@ -70,13 +74,46 @@ namespace BetterGenshinImpact.Platform.Wine
 
                     // 导航框架、弹出层与新窗口不继承主窗体字体，未指定字体的内容会落到 Wine 默认的 Tahoma，
                     // 中文显示为方框（Windows 上会回退到微软雅黑）。为这些继承起点补上 MiSans。
-                    EventManager.RegisterClassHandler(typeof(FrameworkElement), FrameworkElement.LoadedEvent,
-                        new RoutedEventHandler((sender, _) =>
+                    // 显式指定的等宽字体（Consolas 等）在 Wine 中同样没有中文回退，在其后追加 MiSans。
+                    // Loaded 只发给订阅了它的元素，普通 TextBlock 收不到；首次布局的 SizeChanged 则每个元素都会触发。
+                    var withChinese = new Dictionary<string, FontFamily>();
+                    void UseChineseFallback(object sender)
+                    {
+                        if (sender is not FrameworkElement element) return;
+                        var source = DependencyPropertyHelper.GetValueSource(element, TextElement.FontFamilyProperty).BaseValueSource;
+                        if (source == BaseValueSource.Default)
                         {
-                            if (sender is FrameworkElement element
-                                && DependencyPropertyHelper.GetValueSource(element, TextElement.FontFamilyProperty).BaseValueSource == BaseValueSource.Default)
-                                element.SetCurrentValue(TextElement.FontFamilyProperty, font);
+                            element.SetCurrentValue(TextElement.FontFamilyProperty, font);
+                            return;
+                        }
+
+                        if (source == BaseValueSource.Inherited
+                            || element.GetValue(TextElement.FontFamilyProperty) is not FontFamily family
+                            || family.Source.Contains(font.Source, StringComparison.Ordinal))
+                            return;
+
+                        if (!withChinese.TryGetValue(family.Source, out var combined))
+                        {
+                            combined = new FontFamily(font.BaseUri ?? new Uri("pack://application:,,,/"), $"{family.Source}, {font.Source}");
+                            withChinese[family.Source] = combined;
+                        }
+
+                        element.SetCurrentValue(TextElement.FontFamilyProperty, combined);
+                    }
+
+                    EventManager.RegisterClassHandler(typeof(FrameworkElement), FrameworkElement.LoadedEvent,
+                        new RoutedEventHandler((sender, _) => UseChineseFallback(sender)), handledEventsToo: true);
+                    EventManager.RegisterClassHandler(typeof(FrameworkElement), FrameworkElement.SizeChangedEvent,
+                        new SizeChangedEventHandler((sender, e) =>
+                        {
+                            if (e.PreviousSize.IsEmpty || e.PreviousSize is { Width: 0, Height: 0 }) UseChineseFallback(sender);
                         }), handledEventsToo: true);
+
+                    // WPF 自带的列表样式按 Wine 的浅色系统配色绘制选中项，深色界面里选中行变成白底白字。
+                    app.Resources[SystemColors.HighlightBrushKey] = new SolidColorBrush(Color.FromArgb(0x55, 0x4C, 0xA0, 0xE0));
+                    app.Resources[SystemColors.HighlightTextBrushKey] = Brushes.White;
+                    app.Resources[SystemColors.InactiveSelectionHighlightBrushKey] = new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF));
+                    app.Resources[SystemColors.InactiveSelectionHighlightTextBrushKey] = Brushes.White;
                 }
             }
         }

@@ -70,7 +70,7 @@ internal static class MacPackageUpdater
         }
 
         var answer = await ThemedMessageBox.InformationAsync(
-            $"发现新版本：{release.Title}\n\n更新时 BetterGI 会关闭，下载完成后自动重新打开。User、Data、Plugins、Repos 与 log 文件夹中的设置、配置组、脚本和记录保持不变。\n\n现在更新吗？",
+            $"发现新版本：{release.Title}\n更新期间 BetterGI 会关闭并自动重新打开，设置、配置组与脚本保持不变。\n现在更新吗？",
             "BetterGI for YAAGL 更新", MessageBoxButton.YesNo, MessageBoxResult.Yes);
         if (answer != MessageBoxResult.Yes)
         {
