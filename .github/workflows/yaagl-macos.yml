@@ -34,6 +34,9 @@ jobs:
         with:
           node-version: 22
       - name: Build and verify the installable archive
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+          UPDATE_REPOSITORY: ${{ github.repository }}
         run: |
           sw_vers
           build=$(mktemp -d "$RUNNER_TEMP/yaagl-build.XXXXXX")
@@ -200,3 +203,34 @@ jobs:
           "$RUNNER_TEMP/editor-check/bin/python" Test/YaaglProbe/map-editor-check.py \
             "$RUNNER_TEMP/BetterGI for YAAGL/BetterGI/Assets/Map/Editor/index.html" \
             "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+
+  # Every package from the macos branch that passes all checks becomes a release, which the in-app updater reads.
+  release:
+    needs: package
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/macos' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: BetterGenshinImpact/BetterGenshinImpact.csproj
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: BetterGI-YAAGL-arm64-macos-latest
+          path: ${{ runner.temp }}/package
+      - name: Publish the package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: yaagl-build-${{ github.run_number }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG already published."
+            exit 0
+          fi
+          version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' BetterGenshinImpact/BetterGenshinImpact.csproj | head -1)
+          gh release create "$TAG" "$RUNNER_TEMP/package/BetterGI-YAAGL-arm64.zip" --target "$GITHUB_SHA" \
+            --title "BetterGI for YAAGL $version (build $GITHUB_RUN_NUMBER)" \
+            --notes "BetterGI $version for Apple Silicon Macs with YAAGL, built from $GITHUB_SHA. Install it with the update button in BetterGI's settings, or download BetterGI-YAAGL-arm64.zip and follow Platforms/YAAGL/README.md."

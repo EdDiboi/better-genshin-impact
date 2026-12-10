@@ -7,6 +7,11 @@ static NSString *const fixtureTitle = @"BetterGI YAAGL test window";
 static const int restartCode = 75;
 // BetterGI exits with this code when asked to step aside while YAAGL starts or stops the game.
 static const int pauseCode = 76;
+// BetterGI exits with this code after writing the download address of a newer package to yaagl-update.txt.
+static const int updateCode = 77;
+// Folders the package does not contain: settings, task groups, scripts, plugins and logs. An update never touches them.
+static NSArray<NSString *> *const userFolders = @[@"User", @"Data", @"Plugins", @"Repos", @"log"];
+static BOOL updating;
 static BOOL testing;
 static NSTask *fixture, *betterGI;
 static NSWindow *waitingWindow;
@@ -94,6 +99,7 @@ static NSURL *chooseLauncher(void) {
 static NSArray<NSString *> *const gameTitles = @[@"Genshin Impact", @"原神", @"YuanShen"];
 static NSArray<NSString *> *startArguments(void);
 static void enterPause(void);
+static void startUpdate(void);
 
 static NSTask *launch(NSURL *root, NSURL *payload, NSString *exe, NSArray *args, NSDictionary *bridge) {
     NSTask *task = [NSTask new];
@@ -107,6 +113,10 @@ static NSTask *launch(NSURL *root, NSURL *payload, NSString *exe, NSArray *args,
     if (bridge.count) {
         env[@"BETTERGI_MAC_RESTART_CODE"] = @(restartCode).stringValue;
         env[@"BETTERGI_MAC_PAUSE_CODE"] = @(pauseCode).stringValue;
+        env[@"BETTERGI_MAC_UPDATE_CODE"] = @(updateCode).stringValue;
+        env[@"BETTERGI_MAC_BUILD"] = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"0";
+        NSString *repository = [NSBundle.mainBundle objectForInfoDictionaryKey:@"BetterGIUpdateRepository"];
+        if (repository.length) env[@"BETTERGI_MAC_UPDATE_REPO"] = repository;
         // With YAAGL's Retina mode Wine uses physical pixels; BetterGI scales its own interface by this factor.
         env[@"BETTERGI_MAC_BACKING_SCALE"] = [NSString stringWithFormat:@"%g", NSScreen.mainScreen.backingScaleFactor ?: 1];
     }
@@ -131,6 +141,10 @@ static NSTask *launch(NSURL *root, NSURL *payload, NSString *exe, NSArray *args,
                 int code = task.terminationStatus;
                 if (task.terminationReason == NSTaskTerminationReasonExit && code == restartCode) {
                     betterGI = launch(root, payload, exe, testing ? @[@"--verify"] : startArguments(), bridge);
+                    return;
+                }
+                if (!testing && task.terminationReason == NSTaskTerminationReasonExit && code == updateCode) {
+                    startUpdate();
                     return;
                 }
                 // A BetterGI asked to step aside may also have been stopped directly when it did not answer.
@@ -281,6 +295,7 @@ static void enterPause(void) {
 
 // Coordinate BetterGI with YAAGL's game launch and shutdown.
 static void watchLauncher(void) {
+    if (updating) return;
     NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
     BOOL waiting = yaaglWaitingForWine();
     if (!paused) {
@@ -313,6 +328,156 @@ static void watchLauncher(void) {
     // After the game exits YAAGL restores its files and stops. While a game process is loading, keep waiting.
     if ((gameProcessRunning() && now - pausedSince < 180) || now - idleSince < 8) return;
     launchBetterGI();
+}
+
+// Package update: download, unpack, keep the signature identity, replace program files, reopen.
+
+static NSString *runTool(NSString *path, NSArray<NSString *> *arguments, int *status) {
+    NSTask *task = [NSTask new];
+    task.executableURL = [NSURL fileURLWithPath:path];
+    task.arguments = arguments;
+    NSPipe *pipe = [NSPipe pipe];
+    task.standardOutput = pipe;
+    task.standardError = pipe;
+    NSError *error = nil;
+    if (![task launchAndReturnError:&error]) {
+        *status = -1;
+        return error.localizedDescription;
+    }
+    NSData *output = [pipe.fileHandleForReading readDataToEndOfFile];
+    [task waitUntilExit];
+    *status = task.terminationStatus;
+    return [[NSString alloc] initWithData:output encoding:NSUTF8StringEncoding] ?: @"";
+}
+
+// Screen Recording permission follows the code signature. Sign the new app with the certificate that signed this one.
+static NSString *signingAuthority(NSString *bundle) {
+    int status = 0;
+    NSString *output = runTool(@"/usr/bin/codesign", @[@"-dvv", bundle], &status);
+    for (NSString *line in [output componentsSeparatedByString:@"\n"])
+        if ([line hasPrefix:@"Authority="]) return [line substringFromIndex:10];
+    return nil;
+}
+
+static void updateFailed(NSString *message) {
+    updating = NO;
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @"BetterGI for YAAGL could not update";
+    alert.informativeText = [message stringByAppendingString:@"\n\nBetterGI reopens with the version you have."];
+    [NSApp activateIgnoringOtherApps:YES];
+    [alert runModal];
+    launchBetterGI();
+}
+
+// Runs off the main thread. Returns an error message, or nil after the new files are in place.
+static NSString *installUpdate(NSURL *archive, NSURL *staging) {
+    NSFileManager *fs = NSFileManager.defaultManager;
+    NSURL *extracted = child(staging, @"extracted");
+    int status = 0;
+    NSString *output = runTool(@"/usr/bin/ditto", @[@"-x", @"-k", archive.path, extracted.path], &status);
+    if (status) return [@"The downloaded package could not be unpacked. " stringByAppendingString:output];
+    NSURL *package = child(extracted, @"BetterGI for YAAGL");
+    NSURL *newApp = child(package, @"BetterGI for YAAGL.app");
+    NSURL *newPayload = child(package, @"BetterGI");
+    if (![fs isExecutableFileAtPath:child(newApp, @"Contents/MacOS/BetterGIHost").path] ||
+        ![fs fileExistsAtPath:child(newPayload, @"BetterGI.exe").path])
+        return @"The downloaded package does not contain BetterGI for YAAGL.app and BetterGI/BetterGI.exe.";
+    runTool(@"/usr/bin/xattr", @[@"-dr", @"com.apple.quarantine", package.path], &status);
+
+    NSString *authority = signingAuthority(NSBundle.mainBundle.bundlePath);
+    if (authority) {
+        output = runTool(@"/usr/bin/codesign", @[@"--force", @"--sign", authority, newApp.path], &status);
+        if (status) return [NSString stringWithFormat:@"Signing the new app with \"%@\" failed. %@", authority, output];
+    }
+    output = runTool(@"/usr/bin/codesign", @[@"--verify", @"--strict", newApp.path], &status);
+    if (status) return [@"The new app's signature is not valid. " stringByAppendingString:output];
+
+    // Replace the program files and remove files the new build no longer ships, keeping the user's folders.
+    NSMutableArray *arguments = [@[@"-a", @"--delete"] mutableCopy];
+    for (NSString *folder in userFolders) [arguments addObject:[NSString stringWithFormat:@"--exclude=/%@/", folder]];
+    [arguments addObjectsFromArray:@[[newPayload.path stringByAppendingString:@"/"], [payloadRoot.path stringByAppendingString:@"/"]]];
+    output = runTool(@"/usr/bin/rsync", arguments, &status);
+    if (status) return [@"Copying the new BetterGI files failed. " stringByAppendingString:output];
+
+    NSURL *app = NSBundle.mainBundle.bundleURL;
+    NSURL *oldApp = child(staging, @"previous.app");
+    NSError *error = nil;
+    if (![fs moveItemAtURL:app toURL:oldApp error:&error]) return error.localizedDescription;
+    if (![fs moveItemAtURL:newApp toURL:app error:&error]) {
+        [fs moveItemAtURL:oldApp toURL:app error:nil];
+        return error.localizedDescription;
+    }
+    NSURL *readme = child(package, @"README.md");
+    NSURL *installedReadme = child(app.URLByDeletingLastPathComponent, @"README.md");
+    if ([fs fileExistsAtPath:readme.path] && [fs fileExistsAtPath:installedReadme.path]) {
+        [fs removeItemAtURL:installedReadme error:nil];
+        [fs copyItemAtURL:readme toURL:installedReadme error:nil];
+    }
+    return nil;
+}
+
+static void startUpdate(void) {
+    betterGI = nil;
+    NSURL *request = child(payloadRoot, @"yaagl-update.txt");
+    NSString *address = [[NSString stringWithContentsOfURL:request encoding:NSUTF8StringEncoding error:nil]
+        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    [NSFileManager.defaultManager removeItemAtURL:request error:nil];
+    NSURL *url = address.length ? [NSURL URLWithString:address] : nil;
+    if (![url.scheme isEqualToString:@"https"] || ![url.host isEqualToString:@"github.com"]) {
+        updateFailed(@"BetterGI did not provide a GitHub download address.");
+        return;
+    }
+
+    updating = YES;
+    NSURL *staging = child(NSBundle.mainBundle.bundleURL.URLByDeletingLastPathComponent, @".yaagl-update");
+    [NSFileManager.defaultManager removeItemAtURL:staging error:nil];
+    NSError *error = nil;
+    if (![NSFileManager.defaultManager createDirectoryAtURL:staging withIntermediateDirectories:YES attributes:nil error:&error]) {
+        updateFailed(error.localizedDescription);
+        return;
+    }
+    showWaitingWindow(@"Updating BetterGI for YAAGL", @"Downloading the new package… Close this window to cancel and quit.");
+    NSURLSessionDownloadTask *download = [NSURLSession.sharedSession downloadTaskWithURL:url
+        completionHandler:^(NSURL *location, NSURLResponse *response, NSError *downloadError) {
+            NSURL *archive = child(staging, @"package.zip");
+            NSInteger code = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)response).statusCode : 0;
+            NSError *moveError = nil;
+            NSString *failure = downloadError ? downloadError.localizedDescription
+                : code != 200 ? [NSString stringWithFormat:@"The download failed with HTTP status %ld.", (long)code]
+                : ![NSFileManager.defaultManager moveItemAtURL:location toURL:archive error:&moveError] ? moveError.localizedDescription
+                : nil;
+            if (!failure) {
+                dispatch_async(dispatch_get_main_queue(), ^{ showWaitingWindow(@"", @"Installing the new version…"); });
+                failure = installUpdate(archive, staging);
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (failure) {
+                    [NSFileManager.defaultManager removeItemAtURL:staging error:nil];
+                    closeWaitingWindow();
+                    updateFailed(failure);
+                    return;
+                }
+                // Reopen from the new bundle once this process has exited, then remove the old copy.
+                NSTask *reopen = [NSTask new];
+                reopen.executableURL = [NSURL fileURLWithPath:@"/bin/sh"];
+                reopen.arguments = @[@"-c", @"while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; rm -rf \"$2\"; open \"$3\"", @"sh",
+                                     @(NSProcessInfo.processInfo.processIdentifier).stringValue, staging.path,
+                                     NSBundle.mainBundle.bundleURL.path];
+                [reopen launchAndReturnError:nil];
+                exit(0);
+            });
+        }];
+    [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer) {
+        if (download.state != NSURLSessionTaskStateRunning) {
+            [timer invalidate];
+            return;
+        }
+        int64_t total = download.countOfBytesExpectedToReceive, received = download.countOfBytesReceived;
+        if (total > 0)
+            showWaitingWindow(@"", [NSString stringWithFormat:@"Downloading the new package… %lld of %lld MB. Close this window to cancel and quit.",
+                                    received >> 20, total >> 20]);
+    }];
+    [download resume];
 }
 
 static void attachFixture(NSURL *root, NSURL *payload, int attempts);

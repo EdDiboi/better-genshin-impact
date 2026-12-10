@@ -54,11 +54,10 @@ public class UpdateService : IUpdateService
     /// <param name="option"></param>
     public async Task CheckUpdateAsync(UpdateOption option)
     {
-        // macOS 配套包需要同时更新原生宿主和 Windows 程序。
+        // macOS 配套包需要同时更新原生宿主和 Windows 程序，由配套包自己的更新流程处理。
         if (Fischless.GameCapture.MacOS.MacWindowCapture.IsAvailable)
         {
-            if (option.Trigger == UpdateTrigger.Manual)
-                await ThemedMessageBox.InformationAsync(I18n.I18nService.Instance.Translate("请使用 BetterGI for YAAGL 安装包更新。"));
+            await Platform.Wine.MacPackageUpdater.CheckAsync(option, _httpClientFactory, _logger);
             return;
         }
         try

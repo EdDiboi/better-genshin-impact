@@ -130,7 +130,7 @@ internal static class Program
         WaitForColor(Color.Red, 800, initialHeight);
         EnsureForeground();
         input.Keyboard.KeyPress(User32.VK.VK_F8);
-        WaitForColor(Color.Lime, 800, initialHeight);
+        WaitForColor(Color.Lime, 800, initialHeight, () => input.Keyboard.KeyPress(User32.VK.VK_F8));
         EnsureForeground();
         POINT origin = default;
         if (!User32.ClientToScreen(hwnd, ref origin)) throw new InvalidOperationException("ClientToScreen failed.");
@@ -146,7 +146,7 @@ internal static class Program
         // 新尺寸下再次改变画面，避免把一张静止的旧帧误判为持续有效的捕获。
         EnsureForeground();
         input.Keyboard.KeyPress(User32.VK.VK_F8);
-        WaitForColor(Color.Lime, 960, 540);
+        WaitForColor(Color.Lime, 960, 540, () => input.Keyboard.KeyPress(User32.VK.VK_F8));
         Console.WriteLine($"PASS {mode}: process discovery, BGR, client bounds, key, click, move, grow and same-origin shrink.");
         // 只测量读取一张已提交帧的开销；游戏渲染、输入响应和识别耗时另计。
         if (mode == CaptureModes.MacWindow)
@@ -183,7 +183,8 @@ internal static class Program
                 throw new InvalidDataException("The fixture moved during the in-place resize.");
         }
 
-        void WaitForColor(Color background, int width, int height)
+        // F8 只会把画面设为绿色，可以安全重复。冷启动的 Wine 会话仍在初始化时可能丢失第一次按键，因此每 2 秒重按一次。
+        void WaitForColor(Color background, int width, int height, Action? repeatInput = null)
         {
             // Retina 重采样会混合边界相邻像素；保留原有通道阈值，在两侧各向内取样。
             var samples = FixturePattern.Samples(new Size(width, height), background, sampleInset).ToArray();
@@ -200,6 +201,7 @@ internal static class Program
                 return null;
             }
             var watch = Stopwatch.StartNew();
+            var nextRepeat = TimeSpan.FromSeconds(2);
             string? observed = "no nonempty frame";
             while (watch.Elapsed < TimeSpan.FromSeconds(10))
             {
@@ -214,6 +216,12 @@ internal static class Program
                     return;
                 }
                 Thread.Sleep(35);
+                if (repeatInput != null && watch.Elapsed >= nextRepeat)
+                {
+                    EnsureForeground();
+                    repeatInput();
+                    nextRepeat += TimeSpan.FromSeconds(2);
+                }
             }
             User32.GetWindowRect(hwnd, out var outer);
             User32.GetClientRect(hwnd, out var client);

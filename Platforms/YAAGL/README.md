@@ -7,7 +7,7 @@ The Mac integration is distributed under BetterGI’s GNU GPL version 3. The pac
 ## Installation
 
 1. Install and initialize YAAGL for Genshin Impact. Start the game normally and confirm that it reaches a playable scene. The tested YAAGL selection is **Wine 11.0 DXMT (signed, with patches)**. It runs Windows x64 applications and requires Rosetta on Apple Silicon. Other YAAGL runtimes need separate validation.
-2. Sign in to GitHub, open a **BetterGI for YAAGL** run and download the artifact from a successful Apple Silicon job. Its name is **BetterGI-YAAGL-arm64-macos-latest** or **BetterGI-YAAGL-arm64-macos-15**. Extract the downloaded ZIP, then extract the enclosed `BetterGI-YAAGL-arm64.zip`. [Builds and downloads](https://github.com/EdDiboi/better-genshin-impact/actions/workflows/yaagl-macos.yml?query=branch%3Amacos)
+2. Download `BetterGI-YAAGL-arm64.zip` from the [latest release](https://github.com/EdDiboi/better-genshin-impact/releases/latest) and extract it. Every build of the `macos` branch that passes all Mac checks is published there as `yaagl-build-N`.
 
    Place the extracted package in a writable folder, for example `~/Applications/BetterGI for YAAGL/`. Keep **BetterGI for YAAGL.app**, the **BetterGI** payload folder, and this README together. The payload includes the Windows Desktop runtime, OpenCV, ONNX Runtime, models and map assets.
 3. Open **BetterGI for YAAGL.app**. BetterGI opens immediately, with or without the game. Launch Genshin through YAAGL whenever you like and leave the game window on the primary display. Capture starts on its own once the game window appears. If more than one Genshin edition is installed, select the YAAGL edition you intend to use. For a custom installation, choose the YAAGL **data** folder that contains both `wine/bin/` and `wineprefix/system.reg`. Standard data folders are in `~/Library/Application Support/` and are named `Yaagl OS`, `Yaagl` or `Yaagl Uni`.
@@ -32,11 +32,16 @@ YAAGL waits for every process in its prefix to exit before it starts the game an
 
 ## Update BetterGI on your Mac
 
-BetterGI’s in-app update check points you to the paired Mac package. You can install a published update with a GitHub account.
+Click **检查更新** (Check for updates) in BetterGI's **设置** (Settings). BetterGI also checks at startup; if you decline an update there, it is not offered again at startup until a newer build appears. The check reads the releases of the repository named by `BetterGIUpdateRepository` in the companion's `Info.plist` and compares their build number with the installed `CFBundleVersion`.
 
-1. Sign in to GitHub and open a successful **BetterGI for YAAGL** run for the version you want. Download **BetterGI-YAAGL-arm64-macos-latest** from **Artifacts**. If the latest build failed, keep using your current installation. [Mac builds and downloads](https://github.com/EdDiboi/better-genshin-impact/actions/workflows/yaagl-macos.yml?query=branch%3Amacos)
-2. Quit BetterGI and back up the old package’s `BetterGI/User` folder. Extract the downloaded ZIP and the `BetterGI-YAAGL-arm64.zip` inside it into a new folder alongside your existing installation. Keep the new app and its adjacent `BetterGI` folder together. Copy your settings, scripts and routes from the backup into the new `BetterGI/User` folder.
-3. Start the game through YAAGL and open the app from the **new** folder. On BetterGI’s Home page, use **Test Image Capture** to compare the preview with the game, then try a familiar task. If the update gives you trouble, quit the new companion and reopen the old one.
+After you confirm, BetterGI saves its settings and closes. The companion then:
+
+1. downloads `BetterGI-YAAGL-arm64.zip` from that release and unpacks it next to the app;
+2. signs the new app with the certificate that signed the installed one, so the Screen Recording permission carries over (an ad-hoc signed installation stays ad-hoc, and macOS asks for the permission again);
+3. replaces the program files in `BetterGI`, removing files the new build no longer ships, but never touches the `User`, `Data`, `Plugins`, `Repos` and `log` folders, which hold your settings, task groups, scripts, plugins and logs;
+4. replaces itself and reopens.
+
+If any step before the files are replaced fails, nothing changes and BetterGI reopens with the version you have. To go back after an update, download an older `yaagl-build-N` release and replace the app and the `BetterGI` folder's program files the same way, keeping your folders.
 
 YAAGL handles its own launcher and game updates. If an update changes the Wine runtime or renderer, run the [capture and input fixture](#fixture-test-on-your-mac) before using automation.
 
