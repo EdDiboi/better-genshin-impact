@@ -44,6 +44,9 @@ namespace BetterGenshinImpact.Platform.Wine
             {
                 if (MacWindowCapture.IsAvailable) ConfigureYaaglOpenCv();
 
+                // Wine 对注入的相对移动套用指针加速，Windows 的原始输入则不会，视角转动会成倍放大
+                Fischless.WindowsInput.PointerAccelerationCompensation.Enabled = true;
+
                 // 强制使用软件渲染，解决 WPF 硬件加速在 Wine 下的黑屏/崩溃问题
                 RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
                 System.Diagnostics.Debug.WriteLine("【兼容层】Wine环境检测：已启用软件渲染模式。");

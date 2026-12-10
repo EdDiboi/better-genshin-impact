@@ -17,10 +17,25 @@ static NSDictionary *bridgeEnvironment;
 static BOOL paused;
 static NSTimeInterval stepAsideSince, idleSince, pausedSince;
 static BOOL gameWasOpen;
+// Arguments the companion does not use itself are passed to BetterGI on its first launch,
+// so schedulers can run tasks the same way as BetterGI.exe on Windows (for example --startGroups NAME).
+static NSString *dataPath;
+static NSArray<NSString *> *forwardedArguments;
 static NSTimeInterval gameSeenSince;
+
+// Quitting the companion also closes the BetterGI it started; ask it to save first.
+static void stopBetterGI(void) {
+    if (!betterGI.running) return;
+    betterGI.terminationHandler = nil;
+    if (CaptureServerSendCommand('Q')) {
+        for (int i = 0; i < 50 && betterGI.running; i++) usleep(100000);
+    }
+    if (betterGI.running) [betterGI terminate];
+}
 
 static void finish(int code, NSString *message) {
     if (fixture.running) [fixture terminate];
+    stopBetterGI();
     if (message) {
         fprintf(stderr, "%s\n", message.UTF8String);
         if (!testing) {
@@ -248,7 +263,9 @@ static void launchBetterGI(void) {
     gameWasOpen = gameWindowVisible();
     stepAsideSince = 0;
     closeWaitingWindow();
-    betterGI = launch(yaaglRoot, payloadRoot, @"BetterGI.exe", startArguments(), bridgeEnvironment);
+    NSArray *args = forwardedArguments.count ? forwardedArguments : startArguments();
+    forwardedArguments = nil;
+    betterGI = launch(yaaglRoot, payloadRoot, @"BetterGI.exe", args, bridgeEnvironment);
 }
 
 static void enterPause(void) {
@@ -332,20 +349,30 @@ static void attachFixture(NSURL *root, NSURL *payload, int attempts) {
 typedef enum { InvalidArguments, LaunchBetterGI, TestWindow, TestDirect3D, TestPixels } HostAction;
 
 static HostAction parseArguments(int argc, const char *argv[]) {
-    if (argc == 1) return LaunchBetterGI;
-    if (argc < 2 || argc > 3 || (argc == 3 && (!argv[2][0] || argv[2][0] == '-'))) return InvalidArguments;
-    if (strcmp(argv[1], "--yaagl-data") == 0 && argc == 3) return LaunchBetterGI;
-    if (strcmp(argv[1], "--self-test") == 0) return TestWindow;
-    if (strcmp(argv[1], "--self-test-d3d") == 0) return TestDirect3D;
-    if (strcmp(argv[1], "--test-pixels") == 0 && argc == 2) return TestPixels;
-    return InvalidArguments;
+    if (argc >= 2 && (strcmp(argv[1], "--self-test") == 0 || strcmp(argv[1], "--self-test-d3d") == 0)) {
+        if (argc > 3 || (argc == 3 && (!argv[2][0] || argv[2][0] == '-'))) return InvalidArguments;
+        if (argc == 3) dataPath = @(argv[2]);
+        return strcmp(argv[1], "--self-test") == 0 ? TestWindow : TestDirect3D;
+    }
+    if (argc >= 2 && strcmp(argv[1], "--test-pixels") == 0) return argc == 2 ? TestPixels : InvalidArguments;
+    NSMutableArray<NSString *> *forwarded = [NSMutableArray array];
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--yaagl-data") == 0) {
+            if (i + 1 >= argc || !argv[i + 1][0] || argv[i + 1][0] == '-') return InvalidArguments;
+            dataPath = @(argv[++i]);
+        } else if (strncmp(argv[i], "-psn_", 5) != 0) {
+            [forwarded addObject:@(argv[i])];
+        }
+    }
+    forwardedArguments = forwarded;
+    return LaunchBetterGI;
 }
 
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         HostAction action = parseArguments(argc, argv);
         if (action == InvalidArguments) {
-            fprintf(stderr, "Usage: BetterGIHost [--yaagl-data YAAGL_DATA | --self-test [YAAGL_DATA] | --self-test-d3d [YAAGL_DATA] | --test-pixels]\n");
+            fprintf(stderr, "Usage: BetterGIHost [--yaagl-data YAAGL_DATA] [BETTERGI_ARGUMENTS...] | --self-test [YAAGL_DATA] | --self-test-d3d [YAAGL_DATA] | --test-pixels\n");
             return 2;
         }
         if (action == TestPixels) {
@@ -356,8 +383,15 @@ int main(int argc, const char *argv[]) {
         testing = action == TestWindow || action == TestDirect3D;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationWillTerminateNotification object:nil queue:nil
+            usingBlock:^(NSNotification *notification __attribute__((unused))) { stopBetterGI(); }];
+        signal(SIGTERM, SIG_IGN);
+        static dispatch_source_t terminate;
+        terminate = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, dispatch_get_main_queue());
+        dispatch_source_set_event_handler(terminate, ^{ finish(0, nil); });
+        dispatch_resume(terminate);
         dispatch_async(dispatch_get_main_queue(), ^{
-            NSURL *root = argc > 2 ? [NSURL fileURLWithPath:@(argv[2])] : chooseLauncher();
+            NSURL *root = dataPath ? [NSURL fileURLWithPath:dataPath] : chooseLauncher();
             if (!root) finish(2, nil);
             if (!loaderFor(root) || ![NSFileManager.defaultManager fileExistsAtPath:child(root, @"wineprefix/system.reg").path])
                 finish(1, @"Initialize Wine by launching the game in YAAGL first. Select the folder containing wine and wineprefix.");

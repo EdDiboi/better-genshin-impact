@@ -20,6 +20,10 @@ If a standard YAAGL edition and a custom data folder coexist, you can select the
 open -a "./BetterGI for YAAGL.app" --args --yaagl-data "/absolute/path/to/your/YAAGL data"
 ```
 
+To run BetterGI tasks from a scheduler or script, pass BetterGI's own command-line arguments to the companion. They reach BetterGI when it starts, for example `open -a "BetterGI for YAAGL" --args --startGroups "Group name"`. Quitting the companion also saves and closes BetterGI.
+
+Wine applies the legacy Windows pointer acceleration to injected relative mouse movement, and its raw input reports the accelerated distance, while Windows raw input does not. Without a correction, BetterGI's camera turns would be two to four times too large. Under Wine, BetterGI splits each relative movement into steps whose accelerated total matches the requested distance. Your own mouse settings are not changed.
+
 If you copied an existing Windows configuration, the companion maps Windows compositor capture modes to ScreenCaptureKit. An explicitly selected BitBlt mode is retained. Choose **macOS ScreenCaptureKit** to capture the Metal-rendered game.
 
 The package includes the ONNX CPU models for OCR and object detection. To use the optional **ncnn** backend, build the official `ncnn_models` resource plugin and choose **Plugins → Install from file** to install its `artifacts/ncnn_models-1.0.0.zip`. The companion uses the CPU for ncnn, including with an imported Windows configuration that selects Vulkan. Enumerating ncnn Vulkan devices terminated the process in YAAGL Wine 11 on Apple Silicon. [Official plugin and build guide](https://github.com/babalae/bettergi-plugins/blob/f898987a4fc6ef06c45c8925f72441d0d159e0d9/README.md)

@@ -25,7 +25,12 @@ public class MouseSimulator : IMouseSimulator
 
     public IMouseSimulator MoveMouseBy(int pixelDeltaX, int pixelDeltaY)
     {
-        User32.INPUT[] inputList = new InputBuilder().AddRelativeMouseMovement(pixelDeltaX, pixelDeltaY).ToArray();
+        var builder = new InputBuilder();
+        foreach (var (dx, dy) in PointerAccelerationCompensation.Split(pixelDeltaX, pixelDeltaY))
+        {
+            builder.AddRelativeMouseMovement(dx, dy);
+        }
+        User32.INPUT[] inputList = builder.ToArray();
         SendSimulatedInput(inputList);
         return this;
     }
