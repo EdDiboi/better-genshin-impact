@@ -1,13 +1,23 @@
 #import <Cocoa/Cocoa.h>
+#import <libproc.h>
+#import <sys/sysctl.h>
 #import "CaptureServer.h"
 
 static NSString *const fixtureTitle = @"BetterGI YAAGL test window";
 static const int restartCode = 75;
+// BetterGI exits with this code when asked to step aside while YAAGL starts or stops the game.
+static const int pauseCode = 76;
 static BOOL testing;
 static NSTask *fixture, *betterGI;
 static NSWindow *waitingWindow;
 static NSTextField *waitingMessage;
 static id waitingCloseObserver;
+static NSURL *yaaglRoot, *payloadRoot;
+static NSDictionary *bridgeEnvironment;
+static BOOL paused;
+static NSTimeInterval stepAsideSince, idleSince, pausedSince;
+static BOOL gameWasOpen;
+static NSTimeInterval gameSeenSince;
 
 static void finish(int code, NSString *message) {
     if (fixture.running) [fixture terminate];
@@ -66,6 +76,10 @@ static NSURL *chooseLauncher(void) {
     return chooseDirectory(@"Choose the YAAGL data folder containing wine and wineprefix.");
 }
 
+static NSArray<NSString *> *const gameTitles = @[@"Genshin Impact", @"原神", @"YuanShen"];
+static NSArray<NSString *> *startArguments(void);
+static void enterPause(void);
+
 static NSTask *launch(NSURL *root, NSURL *payload, NSString *exe, NSArray *args, NSDictionary *bridge) {
     NSTask *task = [NSTask new];
     task.executableURL = loaderFor(root);
@@ -75,7 +89,10 @@ static NSTask *launch(NSURL *root, NSURL *payload, NSString *exe, NSArray *args,
     env[@"WINEPREFIX"] = child(root, @"wineprefix").path;
     env[@"WINEESYNC"] = @"1"; // The Genshin launch path sets this for both YAAGL renderers.
     [env addEntriesFromDictionary:bridge];
-    if (bridge.count) env[@"BETTERGI_MAC_RESTART_CODE"] = @(restartCode).stringValue;
+    if (bridge.count) {
+        env[@"BETTERGI_MAC_RESTART_CODE"] = @(restartCode).stringValue;
+        env[@"BETTERGI_MAC_PAUSE_CODE"] = @(pauseCode).stringValue;
+    }
     task.environment = env;
     if (!testing) {
         NSFileManager *fs = NSFileManager.defaultManager;
@@ -96,7 +113,12 @@ static NSTask *launch(NSURL *root, NSURL *payload, NSString *exe, NSArray *args,
             dispatch_async(dispatch_get_main_queue(), ^{
                 int code = task.terminationStatus;
                 if (task.terminationReason == NSTaskTerminationReasonExit && code == restartCode) {
-                    betterGI = launch(root, payload, exe, testing ? @[@"--verify"] : @[], bridge);
+                    betterGI = launch(root, payload, exe, testing ? @[@"--verify"] : startArguments(), bridge);
+                    return;
+                }
+                // A BetterGI asked to step aside may also have been stopped directly when it did not answer.
+                if (!testing && ((task.terminationReason == NSTaskTerminationReasonExit && code == pauseCode) || stepAsideSince)) {
+                    enterPause();
                     return;
                 }
                 finish(code, code ? [NSString stringWithFormat:@"Wine exited with status %d. See ~/Library/Logs/BetterGI for YAAGL/wine.log and the BetterGI log folder.", code] : nil);
@@ -107,7 +129,8 @@ static NSTask *launch(NSURL *root, NSURL *payload, NSString *exe, NSArray *args,
     return task;
 }
 
-static void showWaitingWindow(NSString *message) {
+
+static void showWaitingWindow(NSString *heading, NSString *message) {
     if (waitingWindow) {
         waitingMessage.stringValue = message;
         return;
@@ -117,10 +140,10 @@ static void showWaitingWindow(NSString *message) {
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
     waitingWindow.title = @"BetterGI for YAAGL";
     waitingWindow.releasedWhenClosed = NO;
-    NSTextField *heading = [NSTextField labelWithString:@"Waiting for Genshin Impact"];
-    heading.font = [NSFont boldSystemFontOfSize:NSFont.systemFontSize];
+    NSTextField *title = [NSTextField labelWithString:heading];
+    title.font = [NSFont boldSystemFontOfSize:NSFont.systemFontSize];
     waitingMessage = [NSTextField wrappingLabelWithString:message];
-    NSStackView *body = [NSStackView stackViewWithViews:@[heading, waitingMessage]];
+    NSStackView *body = [NSStackView stackViewWithViews:@[title, waitingMessage]];
     body.orientation = NSUserInterfaceLayoutOrientationVertical;
     body.alignment = NSLayoutAttributeLeading;
     body.spacing = 8;
@@ -138,8 +161,8 @@ static void showWaitingWindow(NSString *message) {
             finish(0, nil);
         }];
     [waitingWindow center];
-    [NSApp activateIgnoringOtherApps:YES];
-    [waitingWindow makeKeyAndOrderFront:nil];
+    // Do not take focus from the game or launcher.
+    [waitingWindow orderFrontRegardless];
 }
 
 static void closeWaitingWindow(void) {
@@ -151,53 +174,157 @@ static void closeWaitingWindow(void) {
     waitingMessage = nil;
 }
 
-static void attach(NSURL *root, NSURL *payload, int attempts);
+// Read a process's arguments. Wine rewrites argv[0] of Windows processes to their Windows command line.
+static NSArray<NSString *> *processArguments(pid_t pid) {
+    int mib[3] = {CTL_KERN, KERN_PROCARGS2, pid};
+    size_t size = 0;
+    if (sysctl(mib, 3, NULL, &size, NULL, 0) || size < sizeof(int)) return nil;
+    NSMutableData *data = [NSMutableData dataWithLength:size];
+    if (sysctl(mib, 3, data.mutableBytes, &size, NULL, 0)) return nil;
+    const char *bytes = data.bytes, *end = bytes + size;
+    int argc = *(const int *)bytes;
+    const char *p = bytes + sizeof(int);
+    while (p < end && *p) p++;   // executable path
+    while (p < end && !*p) p++;  // padding
+    NSMutableArray *args = [NSMutableArray array];
+    for (int i = 0; i < argc && p < end; i++) {
+        size_t length = strnlen(p, (size_t)(end - p));
+        [args addObject:[[NSString alloc] initWithBytes:p length:length encoding:NSUTF8StringEncoding] ?: @""];
+        p += length + 1;
+    }
+    return args;
+}
 
-static void retryAttach(NSURL *root, NSURL *payload, int attempts) {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        attach(root, payload, attempts);
+static BOOL anyProcess(BOOL (^matches)(NSArray<NSString *> *args)) {
+    int count = proc_listallpids(NULL, 0);
+    if (count <= 0) return NO;
+    NSMutableData *buffer = [NSMutableData dataWithLength:(NSUInteger)(count + 32) * sizeof(pid_t)];
+    count = proc_listallpids(buffer.mutableBytes, (int)buffer.length);
+    const pid_t *pids = buffer.bytes;
+    for (int i = 0; i < count; i++) {
+        if (pids[i] <= 0 || pids[i] == getpid()) continue;
+        NSArray *args = processArguments(pids[i]);
+        if (args.count && matches(args)) return YES;
+    }
+    return NO;
+}
+
+// YAAGL runs "wineserver -w" before it patches Wine and launches the game, and again after the game exits.
+// That wait never ends while BetterGI keeps the prefix busy.
+static BOOL yaaglWaitingForWine(void) {
+    return anyProcess(^BOOL(NSArray<NSString *> *args) {
+        return [args.firstObject.lastPathComponent isEqualToString:@"wineserver"] && [args containsObject:@"-w"];
     });
 }
 
-static void attach(NSURL *root, NSURL *payload, int attempts) {
-    if (!testing && !CGPreflightScreenCaptureAccess()) {
-        showWaitingWindow(@"Allow BetterGI for YAAGL in System Settings → Privacy & Security → Screen & System Audio Recording. Reopen the app if macOS asks you to.");
-        retryAttach(root, payload, attempts);
+static BOOL gameProcessRunning(void) {
+    return anyProcess(^BOOL(NSArray<NSString *> *args) {
+        NSString *command = args.firstObject.lowercaseString;
+        return ([command hasSuffix:@"\\genshinimpact.exe"] || [command hasSuffix:@"\\yuanshen.exe"]) && ![command hasPrefix:@"c:\\windows\\"];
+    });
+}
+
+static BOOL gameWindowVisible(void) {
+    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    for (NSDictionary *window in windows) {
+        if ([window[(__bridge NSString *)kCGWindowLayer] intValue] == 0
+            && [gameTitles containsObject:window[(__bridge NSString *)kCGWindowName] ?: @""]) return YES;
+    }
+    return NO;
+}
+
+// Window titles of other apps are hidden until Screen Recording is allowed; fall back to the game process.
+static BOOL gameOpen(void) {
+    return gameWindowVisible() || (!CGPreflightScreenCaptureAccess() && gameProcessRunning());
+}
+
+// Start capture immediately when the game is already open.
+static NSArray<NSString *> *startArguments(void) {
+    return gameOpen() ? @[@"start"] : @[];
+}
+
+static void launchBetterGI(void) {
+    paused = NO;
+    gameWasOpen = gameWindowVisible();
+    stepAsideSince = 0;
+    closeWaitingWindow();
+    betterGI = launch(yaaglRoot, payloadRoot, @"BetterGI.exe", startArguments(), bridgeEnvironment);
+}
+
+static void enterPause(void) {
+    paused = YES;
+    betterGI = nil;
+    idleSince = 0;
+    pausedSince = NSProcessInfo.processInfo.systemUptime;
+    showWaitingWindow(@"BetterGI will reopen automatically",
+                      @"YAAGL is starting or closing the game. BetterGI reopens once the game window appears. Close this window to quit BetterGI.");
+}
+
+// Coordinate BetterGI with YAAGL's game launch and shutdown.
+static void watchLauncher(void) {
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    BOOL waiting = yaaglWaitingForWine();
+    if (!paused) {
+        if (!waiting || !betterGI.running) {
+            stepAsideSince = 0;
+            // Start capture when the game opens after BetterGI, as BetterGI does when launched with the game.
+            BOOL open = gameWindowVisible();
+            if (!open) gameWasOpen = NO, gameSeenSince = 0;
+            else if (!gameWasOpen && !gameSeenSince) gameSeenSince = now;
+            else if (!gameWasOpen && now - gameSeenSince >= 2 && CaptureServerSendCommand('S')) gameWasOpen = YES;
+            return;
+        }
+        if (!stepAsideSince) stepAsideSince = now;
+        if (CaptureServerSendCommand('Q')) return;
+        // BetterGI may still be starting; stop it directly if it never opens its control connection.
+        if (now - stepAsideSince > 20) [betterGI terminate];
         return;
     }
+
+    if (waiting) {
+        idleSince = 0;
+        return;
+    }
+    if (!idleSince) idleSince = now;
+    if (gameOpen()) {
+        // Give the client a moment to finish creating its window before capture starts.
+        if (now - idleSince >= 2) launchBetterGI();
+        return;
+    }
+    // After the game exits YAAGL restores its files and stops. While a game process is loading, keep waiting.
+    if ((gameProcessRunning() && now - pausedSince < 180) || now - idleSince < 8) return;
+    launchBetterGI();
+}
+
+static void attachFixture(NSURL *root, NSURL *payload, int attempts);
+
+static void retryFixture(NSURL *root, NSURL *payload, int attempts) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        attachFixture(root, payload, attempts);
+    });
+}
+
+// Self-tests wait for their fixture window, then run the probe against the production capture server.
+static void attachFixture(NSURL *root, NSURL *payload, int attempts) {
     [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
         completionHandler:^(SCShareableContent *content, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (error && testing) finish(1, error.localizedDescription);
+            if (error) finish(1, error.localizedDescription);
             NSMutableArray<SCWindow *> *matches = [NSMutableArray array];
-            for (SCWindow *window in (error ? nil : content.windows)) {
-                BOOL match = testing ? [window.title isEqualToString:fixtureTitle]
-                    : [@[@"Genshin Impact", @"原神"] containsObject:window.title ?: @""];
-                if (match && window.windowLayer == 0) [matches addObject:window];
-            }
-            // YAAGL waits for its Wine server to stop before launching the game.
-            // Keep only the native window open until the game is visible.
-            if (!testing && matches.count != 1) {
-                showWaitingWindow(matches.count > 1
-                    ? @"Leave one Genshin Impact window visible. BetterGI will open automatically."
-                    : @"Launch Genshin Impact through YAAGL and leave its window visible. BetterGI will open automatically.");
-                retryAttach(root, payload, attempts);
-                return;
-            }
-            if (!matches.count && testing && attempts > 0 && fixture.running) {
-                retryAttach(root, payload, attempts - 1);
+            for (SCWindow *window in content.windows)
+                if ([window.title isEqualToString:fixtureTitle] && window.windowLayer == 0) [matches addObject:window];
+            if (!matches.count && attempts > 0 && fixture.running) {
+                retryFixture(root, payload, attempts - 1);
                 return;
             }
             if (matches.count != 1) finish(1, @"Expected exactly one visible fixture window.");
-            if (testing) fprintf(stderr, "Selected ScreenCaptureKit window %u, frame %s.\n", matches.firstObject.windowID,
-                                 NSStringFromRect(matches.firstObject.frame).UTF8String);
+            fprintf(stderr, "Selected ScreenCaptureKit window %u, frame %s.\n", matches.firstObject.windowID,
+                    NSStringFromRect(matches.firstObject.frame).UTF8String);
             NSError *serverError = nil;
-            NSDictionary *env = StartCaptureServer(matches.firstObject, testing, &serverError);
+            NSMutableDictionary *env = [StartCaptureServer(@[fixtureTitle], YES, &serverError) mutableCopy];
             if (!env) finish(1, serverError.localizedDescription);
-            closeWaitingWindow();
-            betterGI = launch(root, payload, testing ? @"YaaglProbe.exe" : @"BetterGI.exe",
-                              testing ? @[@"--restart-probe"] : @[], env);
-
+            env[@"BETTERGI_MAC_TITLE"] = fixtureTitle;
+            betterGI = launch(root, payload, @"YaaglProbe.exe", @[@"--restart-probe"], env);
         });
     }];
 }
@@ -243,12 +370,26 @@ int main(int argc, const char *argv[]) {
             if (![NSFileManager.defaultManager isWritableFileAtPath:payload.path] ||
                 ![NSFileManager.defaultManager fileExistsAtPath:child(payload, @"BetterGI.exe").path])
                 finish(1, @"Move the extracted package to a writable folder and select its BetterGI directory.");
-            if (!CGPreflightScreenCaptureAccess()) {
-                if (testing) finish(77, @"Allow BetterGI for YAAGL in System Settings → Privacy & Security → Screen & System Audio Recording, then reopen it.");
-                (void)CGRequestScreenCaptureAccess();
+            if (testing) {
+                if (!CGPreflightScreenCaptureAccess())
+                    finish(77, @"Allow BetterGI for YAAGL in System Settings → Privacy & Security → Screen & System Audio Recording, then reopen it.");
+                fixture = launch(root, payload, @"YaaglProbe.exe", @[action == TestDirect3D ? @"--window-d3d" : @"--window"], @{});
+                attachFixture(root, payload, 45);
+                return;
             }
-            if (testing) fixture = launch(root, payload, @"YaaglProbe.exe", @[action == TestDirect3D ? @"--window-d3d" : @"--window"], @{});
-            attach(root, payload, testing ? 45 : 0);
+
+            yaaglRoot = root;
+            payloadRoot = payload;
+            NSError *serverError = nil;
+            bridgeEnvironment = StartCaptureServer(gameTitles, NO, &serverError);
+            if (!bridgeEnvironment) finish(1, serverError.localizedDescription);
+            // BetterGI opens without the game. Capture starts once Screen Recording is allowed and the game is visible.
+            if (!CGPreflightScreenCaptureAccess()) (void)CGRequestScreenCaptureAccess();
+            if (yaaglWaitingForWine()) enterPause();
+            else launchBetterGI();
+            [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer __attribute__((unused))) {
+                watchLauncher();
+            }];
         });
         [NSApp run];
     }

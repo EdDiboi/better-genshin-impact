@@ -22,7 +22,17 @@ public sealed class MacWindowCapture : IGameCapture
     /// <summary>是否已绑定游戏窗口。</summary>
     public bool IsCapturing => _window != 0;
 
-    /// <summary>确认 Win32 与 macOS 两端所选窗口标题一致，再建立本机连接。</summary>
+    /// <summary>原神客户端窗口可能使用的标题。</summary>
+    private static readonly string[] GameTitles = ["Genshin Impact", "原神", "YuanShen"];
+
+    /// <summary>控制连接的首个请求字（"CTRL"），用于与截图请求区分。</summary>
+    public const uint ControlMagic = 0x4C525443;
+
+    /// <summary>判断 Win32 窗口标题是否属于原神，或是配套程序自检使用的测试窗口。</summary>
+    public static bool IsGameTitle(string title) =>
+        title.Length > 0 && (GameTitles.Contains(title) || title == Environment.GetEnvironmentVariable("BETTERGI_MAC_TITLE"));
+
+    /// <summary>确认所选窗口是原神窗口，再建立本机连接。</summary>
     public void Start(nint hWnd, Dictionary<string, object>? settings = null)
     {
         lock (_gate)
@@ -30,7 +40,8 @@ public sealed class MacWindowCapture : IGameCapture
             Stop();
             var title = new StringBuilder(512);
             User32.GetWindowText(hWnd, title, title.Capacity);
-            if (title.Length == 0 || title.ToString() != Environment.GetEnvironmentVariable("BETTERGI_MAC_TITLE"))
+            // 游戏启动后会把标题从 Genshin Impact 改成当前语言的名称，只需确认它是原神窗口。
+            if (!IsGameTitle(title.ToString()))
                 throw new InvalidOperationException("The selected Wine window does not match the game window in BetterGI for YAAGL.");
             _client = Connect();
             _window = hWnd;
@@ -38,7 +49,7 @@ public sealed class MacWindowCapture : IGameCapture
     }
 
     /// <summary>在回环接口验证本次启动的临时令牌。</summary>
-    private static TcpClient Connect()
+    public static TcpClient Connect()
     {
         var token = Environment.GetEnvironmentVariable("BETTERGI_MAC_TOKEN");
         if (token?.Length != 32 || !ushort.TryParse(Environment.GetEnvironmentVariable("BETTERGI_MAC_PORT"), out var port) || port == 0)

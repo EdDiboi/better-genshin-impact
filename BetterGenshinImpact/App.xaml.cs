@@ -589,6 +589,9 @@ public partial class App : Application
             RegisterEvents();
             if (InstanceBootstrap.Current?.Context.IsRoot == true)
             {
+                // YAAGL 配套程序需要在游戏启动或退出时请求主实例暂时退出
+                MacCompanionLink.Start();
+
                 // 推迟到本次启动的清理（推理缓存、网页数据等）必须在使用方加载之前执行
                 TryExecutePendingCleanup();
             }

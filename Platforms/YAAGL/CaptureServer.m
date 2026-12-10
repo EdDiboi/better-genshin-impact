@@ -117,6 +117,29 @@ static BOOL transfer(int fd, void *data, size_t length, BOOL sending) {
     return YES;
 }
 
+// Control connections stay open for the BetterGI lifetime and receive one-byte commands.
+static const uint32_t controlMagic = 0x4C525443; // "CTRL"
+static NSMutableSet<NSNumber *> *controlClients;
+
+BOOL CaptureServerHasControlClient(void) {
+    @synchronized (controlClients) { return controlClients.count > 0; }
+}
+
+BOOL CaptureServerSendCommand(uint8_t command) {
+    BOOL sent = NO;
+    @synchronized (controlClients) {
+        for (NSNumber *fd in controlClients) sent |= send(fd.intValue, &command, 1, 0) == 1;
+    }
+    return sent;
+}
+
+static void holdControlConnection(int fd) {
+    @synchronized (controlClients) { [controlClients addObject:@(fd)]; }
+    uint8_t ignored;
+    while (recv(fd, &ignored, 1, 0) > 0 || errno == EINTR) {}
+    @synchronized (controlClients) { [controlClients removeObject:@(fd)]; }
+}
+
 static BOOL validRegion(const uint32_t r[6]) {
     return r[0] && r[1] && r[0] <= 8192 && r[1] <= 8192 && (uint64_t)r[0] * r[1] <= 33554432
         && r[4] && r[5] && r[4] <= r[0] && r[5] <= r[1] && r[2] <= r[0]-r[4] && r[3] <= r[1]-r[5];
@@ -230,6 +253,26 @@ static BOOL nativeRegion(CGWindowID window, const uint32_t request[10], uint32_t
     return validRegion(region);
 }
 
+// The game can start after BetterGI, and can be restarted. Resolve its native window when a client asks for frames.
+static SCWindow *findWindow(NSArray<NSString *> *titles, const uint32_t request[10]) {
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    __block NSArray<SCWindow *> *windows = nil;
+    [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
+        completionHandler:^(SCShareableContent *content, NSError *error) {
+            windows = error ? nil : content.windows;
+            dispatch_semaphore_signal(done);
+        }];
+    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC))) return nil;
+    SCWindow *fallback = nil;
+    for (SCWindow *window in windows) {
+        if (window.windowLayer != 0 || ![titles containsObject:window.title ?: @""]) continue;
+        uint32_t region[6];
+        if (nativeRegion(window.windowID, request, region, NO)) return window;
+        if (!fallback) fallback = window;
+    }
+    return fallback;
+}
+
 // SCWindow carries geometry from its enumeration. Rebind only to the selected process/window and
 // wait until its current dimensions agree with the WindowServer surface used for the client crop.
 static SCContentFilter *currentWindowFilter(SCWindow *selected, const uint32_t r[6], const uint32_t request[10]) {
@@ -273,7 +316,7 @@ static CVPixelBufferRef copySnapshot(SCContentFilter *filter, SCStreamConfigurat
     return CVPixelBufferRetain((__bridge CVPixelBufferRef)image);
 }
 
-static void serve(int fd, NSString *token, SCWindow *window, BOOL diagnostics) {
+static void serve(int fd, NSString *token, NSArray<NSString *> *titles, BOOL diagnostics) {
     struct timeval timeout = {5, 0};
     int one = 1;
     setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
@@ -287,6 +330,8 @@ static void serve(int fd, NSString *token, SCWindow *window, BOOL diagnostics) {
     // An attached dispatcher can be idle while the game is in the background.
     timeout.tv_sec = 0;
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    __block SCWindow *window = nil;
+    NSTimeInterval nextLookup = 0;
     WindowStream *stream = nil;
     SCContentFilter *snapshotFilter = nil;
     SCStreamConfiguration *snapshotConfig = nil;
@@ -298,11 +343,34 @@ static void serve(int fd, NSString *token, SCWindow *window, BOOL diagnostics) {
     RegionReader readRegion = ^BOOL(const uint32_t *client, uint32_t *region, BOOL changed) {
         return nativeRegion(window.windowID, client, region, diagnostics && changed);
     };
+    BOOL first = YES;
     while (transfer(fd, request, sizeof(request), NO)) {
         @autoreleasepool {
             for (int i = 0; i < 10; i++) request[i] = CFSwapInt32LittleToHost(request[i]);
+            if (first && request[0] == controlMagic) {
+                holdControlConnection(fd);
+                return;
+            }
+            first = NO;
             if (!validRegion(request)) break;
-            if (!refreshGeometry(&geometry, request, NSProcessInfo.processInfo.systemUptime, readRegion)) {
+            NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+            // Select the game window on first use, and again after it closes or the game restarts.
+            if (!window && now >= nextLookup) {
+                window = findWindow(titles, request);
+                nextLookup = now + 1;
+                memset(&geometry, 0, sizeof(geometry));
+                if (window && diagnostics) fprintf(stderr, "Selected ScreenCaptureKit window %u, frame %s.\n", window.windowID,
+                                                   NSStringFromRect(window.frame).UTF8String);
+            }
+            if (!window || !refreshGeometry(&geometry, request, now, readRegion)) {
+                if (window && !geometry.valid && now >= nextLookup) {
+                    // The window may have closed; look again rather than holding a stale one.
+                    [stream close];
+                    stream = nil;
+                    snapshots = NO;
+                    w = h = 0;
+                    window = nil;
+                }
                 uint32_t empty = 0;
                 if (!transfer(fd, &empty, sizeof(empty), YES)) break;
                 continue;
@@ -325,7 +393,18 @@ static void serve(int fd, NSString *token, SCWindow *window, BOOL diagnostics) {
                     if (!stream) break;
                 }
             }
-            if (stream.failed) break;
+            if (stream.failed) {
+                // The window closed. Report no frame and select it again on the next request.
+                [stream close];
+                stream = nil;
+                snapshots = NO;
+                w = h = 0;
+                window = nil;
+                nextLookup = 0;
+                uint32_t empty = 0;
+                if (!transfer(fd, &empty, sizeof(empty), YES)) break;
+                continue;
+            }
             CVPixelBufferRef frame = NULL;
             if (snapshots) {
                 if (!snapshotFilter) snapshotFilter = currentWindowFilter(window, r, request);
@@ -342,7 +421,8 @@ static void serve(int fd, NSString *token, SCWindow *window, BOOL diagnostics) {
     [stream close];
 }
 
-NSDictionary<NSString *, NSString *> *StartCaptureServer(SCWindow *window, BOOL diagnostics, NSError **error) {
+NSDictionary<NSString *, NSString *> *StartCaptureServer(NSArray<NSString *> *titles, BOOL diagnostics, NSError **error) {
+    controlClients = [NSMutableSet set];
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in addr = {.sin_len=sizeof(addr), .sin_family=AF_INET, .sin_addr.s_addr=htonl(INADDR_LOOPBACK)};
     socklen_t length = sizeof(addr);
@@ -354,7 +434,7 @@ NSDictionary<NSString *, NSString *> *StartCaptureServer(SCWindow *window, BOOL 
     fcntl(fd, F_SETFD, FD_CLOEXEC);
     NSString *token = [NSUUID.UUID.UUIDString stringByReplacingOccurrencesOfString:@"-" withString:@""];
     dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
-    dispatch_semaphore_t slots = dispatch_semaphore_create(4);
+    dispatch_semaphore_t slots = dispatch_semaphore_create(6);
     dispatch_async(queue, ^{
         for (;;) {
             int peer = accept(fd, NULL, NULL);
@@ -362,13 +442,12 @@ NSDictionary<NSString *, NSString *> *StartCaptureServer(SCWindow *window, BOOL 
             if (dispatch_semaphore_wait(slots, DISPATCH_TIME_NOW)) { close(peer); continue; }
             fcntl(peer, F_SETFD, FD_CLOEXEC);
             dispatch_async(queue, ^{
-                @autoreleasepool { serve(peer, token, window, diagnostics); }
+                @autoreleasepool { serve(peer, token, titles, diagnostics); }
                 close(peer);
                 dispatch_semaphore_signal(slots);
             });
         }
         close(fd);
     });
-    return @{@"BETTERGI_MAC_TOKEN":token, @"BETTERGI_MAC_PORT":@(ntohs(addr.sin_port)).stringValue,
-             @"BETTERGI_MAC_TITLE":window.title};
+    return @{@"BETTERGI_MAC_TOKEN":token, @"BETTERGI_MAC_PORT":@(ntohs(addr.sin_port)).stringValue};
 }

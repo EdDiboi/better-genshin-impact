@@ -2,7 +2,7 @@ name: BetterGI for YAAGL
 on:
   workflow_dispatch:
   push:
-    branches: [refactor/20260930]
+    branches: [macos]
   pull_request:
     paths:
       - 'Platforms/YAAGL/**'

@@ -340,6 +340,8 @@ public class SystemControl
 
     public static void ActivateWindow(nint hWnd)
     {
+        // macOS 只允许当前活动的程序转移前台，需先切换游戏所在的本机进程
+        Platform.Wine.MacAppActivation.RequestActivation(hWnd);
         User32.ShowWindow(hWnd, ShowWindowCommand.SW_RESTORE);
         User32.SetForegroundWindow(hWnd);
     }
@@ -409,6 +411,7 @@ public class SystemControl
     {
         if (User32.IsWindow(hWnd))
         {
+            Platform.Wine.MacAppActivation.RequestActivation(hWnd);
             _ = User32.SendMessage(hWnd, User32.WindowMessage.WM_SYSCOMMAND, User32.SysCommand.SC_RESTORE, 0);
             _ = User32.SetForegroundWindow(hWnd);
 
@@ -432,6 +435,7 @@ public class SystemControl
     {
         if (User32.IsWindow(hWnd))
         {
+            Platform.Wine.MacAppActivation.RequestActivation(hWnd);
             _ = User32.SendMessage(hWnd, User32.WindowMessage.WM_SYSCOMMAND, User32.SysCommand.SC_RESTORE, 0);
             _ = User32.SetForegroundWindow(hWnd);
 

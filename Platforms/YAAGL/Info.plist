@@ -10,6 +10,7 @@
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppleEventsUsageDescription</key><string>BetterGI brings the game window to the front before it sends keyboard and mouse input.</string>
   <key>NSScreenCaptureUsageDescription</key><string>BetterGI reads the selected Genshin Impact window for image recognition.</string>
 </dict>
 </plist>
