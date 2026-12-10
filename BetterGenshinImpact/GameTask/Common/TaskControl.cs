@@ -28,6 +28,11 @@ public class TaskControl
     private const int CaptureRetryIntervalMilliseconds = 30;
 
     /// <summary>
+    /// macOS 配套截图在窗口几何变化或重建捕获流时会短暂（约 1~2 秒）没有新帧，重试需覆盖这段时间
+    /// </summary>
+    private const int MacCaptureRetryCount = 100;
+
+    /// <summary>
     /// 从指定截图器取一帧，失败时重试 3 次
     /// </summary>
     /// <exception cref="Exception">多次重试后仍然截图失败</exception>
@@ -43,7 +48,8 @@ public class TaskControl
         captureFrame?.Dispose();
         Logger.LogWarning("截图失败!");
         // 重试3次。这里只做短暂退避，暂停与焦点检查由调用方的等待负责
-        for (var i = 0; i < 3; i++)
+        var retryCount = gameCapture is Fischless.GameCapture.MacOS.MacWindowCapture ? MacCaptureRetryCount : 3;
+        for (var i = 0; i < retryCount; i++)
         {
             captureFrame = gameCapture?.Capture();
             image = captureFrame?.Frame;
