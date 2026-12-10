@@ -1,4 +1,5 @@
 #import "CaptureServer.h"
+#import "WebWindow.h"
 #import <CoreVideo/CoreVideo.h>
 #import <arpa/inet.h>
 #import <netinet/tcp.h>
@@ -119,6 +120,7 @@ static BOOL transfer(int fd, void *data, size_t length, BOOL sending) {
 
 // Control connections stay open for the BetterGI lifetime and receive one-byte commands.
 static const uint32_t controlMagic = 0x4C525443; // "CTRL"
+static const uint32_t webMagic = 0x56424557;     // "WEBV": show the script repository page served on request[1]
 static NSMutableSet<NSNumber *> *controlClients;
 
 BOOL CaptureServerHasControlClient(void) {
@@ -349,6 +351,13 @@ static void serve(int fd, NSString *token, NSArray<NSString *> *titles, BOOL dia
             for (int i = 0; i < 10; i++) request[i] = CFSwapInt32LittleToHost(request[i]);
             if (first && request[0] == controlMagic) {
                 holdControlConnection(fd);
+                return;
+            }
+            if (first && request[0] == webMagic) {
+                uint16_t port = (uint16_t)request[1];
+                uint32_t accepted = CFSwapInt32HostToLittle(port && port == request[1] ? 1 : 0);
+                if (accepted) dispatch_async(dispatch_get_main_queue(), ^{ ShowScriptRepositoryWindow(port); });
+                transfer(fd, &accepted, sizeof(accepted), YES);
                 return;
             }
             first = NO;

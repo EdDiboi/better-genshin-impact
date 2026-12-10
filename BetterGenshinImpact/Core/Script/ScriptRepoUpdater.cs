@@ -2979,6 +2979,12 @@ public partial class ScriptRepoUpdater : Singleton<ScriptRepoUpdater>
     public void OpenLocalRepoInWebView()
     {
         UpdateSubscribedScriptPaths();
+        if (Fischless.GameCapture.MacOS.MacWindowCapture.IsAvailable)
+        {
+            _ = OpenLocalRepoOnMacAsync();
+            return;
+        }
+
         if (_webWindow is not { IsVisible: true })
         {
             var scriptConfig = Config.ScriptConfig;
@@ -3068,6 +3074,14 @@ public partial class ScriptRepoUpdater : Singleton<ScriptRepoUpdater>
         {
             _webWindow.Activate();
         }
+    }
+
+    /// <summary>YAAGL 中没有 WebView2：用配套程序的 macOS 窗口显示同一页面，无法打开时改用内置脚本列表。</summary>
+    private async Task OpenLocalRepoOnMacAsync()
+    {
+        if (await BetterGenshinImpact.Platform.Wine.MacScriptRepoPage.OpenAsync(Config)) return;
+        Application.Current.Dispatcher.Invoke(() =>
+            new BetterGenshinImpact.View.Windows.ScriptCatalogWindow { Owner = Application.Current.MainWindow }.Show());
     }
 
     public void OpenScriptRepoWindow()

@@ -361,11 +361,6 @@ public partial class ScriptRepoWindow
                 await UpdateRepo();
                 if (!IsLoaded || !File.Exists(index)) return;
             }
-
-            var catalog = new ScriptCatalogWindow { Owner = Owner };
-            Close();
-            catalog.Show();
-            return;
         }
 
         // 检查是否需要提示用户更新仓库

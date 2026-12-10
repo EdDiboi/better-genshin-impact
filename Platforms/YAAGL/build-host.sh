@@ -13,7 +13,7 @@ sed -i.bak -e "s|<key>CFBundleVersion</key><string>[0-9]*</string>|<key>CFBundle
 rm "$app/Contents/Info.plist.bak"
 "${CC:-clang}" -arch "${HOST_ARCH:-arm64}" -mmacosx-version-min=15.0 -fobjc-arc -fblocks -O2 -Wall -Wextra -Werror \
   -framework Cocoa -framework CoreGraphics -framework CoreVideo -framework CoreMedia \
-  -framework CoreFoundation -framework ScreenCaptureKit "$src/main.m" "$src/CaptureServer.m" \
+  -framework CoreFoundation -framework ScreenCaptureKit -framework WebKit "$src/main.m" "$src/CaptureServer.m" "$src/WebWindow.m" \
   -o "$app/Contents/MacOS/BetterGIHost"
 if [[ $(uname -s) == Darwin ]]; then
   codesign --force --sign "${SIGN_IDENTITY:--}" "$app"
