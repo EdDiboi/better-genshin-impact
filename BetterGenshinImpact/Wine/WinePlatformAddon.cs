@@ -1,6 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Documents;
 using System.Windows.Interop;
 using System.Windows.Media;
 using Fischless.GameCapture.MacOS;
@@ -66,6 +67,16 @@ namespace BetterGenshinImpact.Platform.Wine
                     var dialogStyle = new Style(typeof(UiMessageBox), (Style)app.FindResource(typeof(UiMessageBox)));
                     dialogStyle.Setters.Add(new Setter(UiMessageBox.FontFamilyProperty, font));
                     app.Resources[typeof(UiMessageBox)] = dialogStyle;
+
+                    // 导航框架、弹出层与新窗口不继承主窗体字体，未指定字体的内容会落到 Wine 默认的 Tahoma，
+                    // 中文显示为方框（Windows 上会回退到微软雅黑）。为这些继承起点补上 MiSans。
+                    EventManager.RegisterClassHandler(typeof(FrameworkElement), FrameworkElement.LoadedEvent,
+                        new RoutedEventHandler((sender, _) =>
+                        {
+                            if (sender is FrameworkElement element
+                                && DependencyPropertyHelper.GetValueSource(element, TextElement.FontFamilyProperty).BaseValueSource == BaseValueSource.Default)
+                                element.SetCurrentValue(TextElement.FontFamilyProperty, font);
+                        }), handledEventsToo: true);
                 }
             }
         }
