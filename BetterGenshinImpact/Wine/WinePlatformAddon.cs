@@ -42,7 +42,12 @@ namespace BetterGenshinImpact.Platform.Wine
         {
             if (IsRunningOnWine)
             {
-                if (MacWindowCapture.IsAvailable) ConfigureYaaglOpenCv();
+                if (MacWindowCapture.IsAvailable)
+                {
+                    ConfigureYaaglOpenCv();
+                    // Retina 模式下 Wine 按物理像素工作，放大 BetterGI 的界面
+                    MacUiScale.Register();
+                }
 
                 // Wine 对注入的相对移动套用指针加速，Windows 的原始输入则不会，视角转动会成倍放大
                 Fischless.WindowsInput.PointerAccelerationCompensation.Enabled = true;

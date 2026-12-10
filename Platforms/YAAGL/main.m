@@ -107,6 +107,8 @@ static NSTask *launch(NSURL *root, NSURL *payload, NSString *exe, NSArray *args,
     if (bridge.count) {
         env[@"BETTERGI_MAC_RESTART_CODE"] = @(restartCode).stringValue;
         env[@"BETTERGI_MAC_PAUSE_CODE"] = @(pauseCode).stringValue;
+        // With YAAGL's Retina mode Wine uses physical pixels; BetterGI scales its own interface by this factor.
+        env[@"BETTERGI_MAC_BACKING_SCALE"] = [NSString stringWithFormat:@"%g", NSScreen.mainScreen.backingScaleFactor ?: 1];
     }
     task.environment = env;
     if (!testing) {
