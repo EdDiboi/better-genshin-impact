@@ -4,9 +4,11 @@ using System.Collections.Generic;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading;
 using System.Threading.Tasks;
 using BetterGenshinImpact.Core.Script.Utils;
 using BetterGenshinImpact.GameTask.Common;
+using BetterGenshinImpact.Platform.Wine;
 using BetterGenshinImpact.View;
 using Microsoft.Extensions.Logging;
 
@@ -62,6 +64,13 @@ public class HtmlMask : IDisposable
     private readonly object _openedWindowsLock = new();
     private bool _disposed;
 
+    /// <summary>
+    /// macOS (Wine) 下没有 WebView2，show 返回的占位窗口ID。其余接口遇到占位ID时直接空操作
+    /// </summary>
+    private readonly ConcurrentDictionary<string, byte> _placeholderWindows = new();
+
+    private int _unavailableWarned;
+
     public HtmlMask(string workDir)
     {
         _workDir = workDir;
@@ -92,6 +101,11 @@ public class HtmlMask : IDisposable
                 finalUrl = new Uri(absPath).AbsoluteUri;
             }
 
+            if (WinePlatformAddon.IsRunningOnWine)
+            {
+                return ShowPlaceholder(id);
+            }
+
             string windowId = HtmlMaskWindow.Show(finalUrl, id, _workDir);
 
             _toHtmlQueues[windowId] = new ConcurrentQueue<Message>();
@@ -112,6 +126,9 @@ public class HtmlMask : IDisposable
     /// </summary>
     public bool Close(string id)
     {
+        if (_placeholderWindows.TryRemove(id, out _))
+            return false;
+
         lock (_openedWindowsLock) { _openedWindows.Remove(id); }
         CleanupQueues(id);
         return HtmlMaskWindow.Close(id);
@@ -128,6 +145,7 @@ public class HtmlMask : IDisposable
             windows = [.. _openedWindows];
             _openedWindows.Clear();
         }
+        _placeholderWindows.Clear();
         foreach (var windowId in windows)
         {
             CleanupQueues(windowId);
@@ -152,6 +170,7 @@ public class HtmlMask : IDisposable
     /// <param name="enabled">true=点击穿透，false=可交互</param>
     public void SetClickThrough(string windowId, bool enabled)
     {
+        if (IsPlaceholder(windowId)) return;
         HtmlMaskWindow.SetClickThrough(windowId, enabled);
     }
 
@@ -162,6 +181,8 @@ public class HtmlMask : IDisposable
     /// <returns>true=点击穿透，false=可交互</returns>
     public bool GetClickThrough(string windowId)
     {
+        // 占位窗口按默认的点击穿透状态返回
+        if (IsPlaceholder(windowId)) return true;
         return HtmlMaskWindow.GetClickThrough(windowId);
     }
 
@@ -171,6 +192,7 @@ public class HtmlMask : IDisposable
     /// <param name="windowId">窗口ID</param>
     public void ToggleClickThrough(string windowId)
     {
+        if (IsPlaceholder(windowId)) return;
         HtmlMaskWindow.ToggleClickThrough(windowId);
     }
 
@@ -183,6 +205,8 @@ public class HtmlMask : IDisposable
     /// </summary>
     public void Send(string windowId, string url, string jsonData)
     {
+        if (IsPlaceholder(windowId)) return;
+
         if (!HtmlMaskWindow.Exists(windowId) || !_toHtmlQueues.TryGetValue(windowId, out var queue))
             throw new InvalidOperationException($"HTML遮罩窗口不存在或已关闭: {windowId}");
 
@@ -206,6 +230,8 @@ public class HtmlMask : IDisposable
         if (string.IsNullOrWhiteSpace(requestId))
             throw new ArgumentException("requestId cannot be empty", nameof(requestId));
 
+        if (IsPlaceholder(windowId)) return;
+
         if (!HtmlMaskWindow.Exists(windowId) || !_toHtmlQueues.TryGetValue(windowId, out var queue))
             throw new InvalidOperationException($"HTML遮罩窗口不存在或已关闭: {windowId}");
 
@@ -228,6 +254,9 @@ public class HtmlMask : IDisposable
     /// <param name="timeoutMs">超时毫秒，0表示无限等待</param>
     public async Task<string?> Request(string windowId, string url, string jsonData, int timeoutMs = 0)
     {
+        if (IsPlaceholder(windowId))
+            return await PlaceholderWait(timeoutMs);
+
         var requestId = Guid.NewGuid().ToString("N");
         var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         _jsPendingRequests[requestId] = tcs;
@@ -278,6 +307,9 @@ public class HtmlMask : IDisposable
     /// <param name="timeoutMs">超时毫秒，0表示无限等待</param>
     public async Task<string?> Receive(string windowId, int timeoutMs = 0)
     {
+        if (IsPlaceholder(windowId))
+            return await PlaceholderWait(timeoutMs);
+
         if (!_fromHtmlQueues.TryGetValue(windowId, out var queue))
             return null;
 
@@ -329,6 +361,36 @@ public class HtmlMask : IDisposable
     #endregion
 
     #region 内部方法
+
+    /// <summary>
+    /// macOS (Wine) 下没有 WebView2，不打开窗口，返回占位ID让脚本继续运行
+    /// </summary>
+    private string ShowPlaceholder(string? id)
+    {
+        if (Interlocked.Exchange(ref _unavailableWarned, 1) == 0)
+        {
+            TaskControl.Logger.LogWarning("macOS 版不支持 HTML 遮罩（无 WebView2），脚本将在不显示遮罩的情况下继续运行");
+        }
+
+        var windowId = id ?? $"unavailable-{Guid.NewGuid():N}";
+        _placeholderWindows[windowId] = 0;
+        return windowId;
+    }
+
+    private bool IsPlaceholder(string? windowId)
+    {
+        return windowId != null && _placeholderWindows.ContainsKey(windowId);
+    }
+
+    /// <summary>
+    /// 占位窗口不会有消息；有超时则等满超时再返回 null，避免脚本的接收循环空转
+    /// </summary>
+    private static async Task<string?> PlaceholderWait(int timeoutMs)
+    {
+        // 0 表示一直等待：占位窗口永远不会有消息，短暂等待后返回，避免脚本的接收循环空转
+        await Task.Delay(timeoutMs > 0 ? timeoutMs : 50);
+        return null;
+    }
 
     /// <summary>
     /// 将待推送队列中的消息通过回调逐一发出

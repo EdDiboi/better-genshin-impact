@@ -17,6 +17,7 @@ using BetterGenshinImpact.GameTask.Common;
 using BetterGenshinImpact.GameTask.Runtime;
 using BetterGenshinImpact.Helpers;
 using BetterGenshinImpact.Infrastructure.WebView;
+using BetterGenshinImpact.Platform.Wine;
 using Microsoft.Extensions.Logging;
 using Microsoft.Web.WebView2.Core;
 using Wpf.Ui.Violeta.Controls;
@@ -120,6 +121,15 @@ public partial class HtmlMaskWindow : Window
         // 创建窗口前检查运行时，缺失时提示用户并让脚本收到明确的错误
         if (!WebViewRuntime.IsAvailable)
         {
+            // macOS (Wine) 下没有 WebView2 可装，提示不支持而不是让用户去安装
+            if (WinePlatformAddon.IsRunningOnWine)
+            {
+                TaskControl.Logger.LogWarning("macOS 版不支持 HTML 遮罩（无 WebView2）");
+                Application.Current.Dispatcher.Invoke(() =>
+                    Toast.Warning("macOS 版不支持 HTML 遮罩"));
+                throw new InvalidOperationException("macOS 版不支持 HTML 遮罩（无 WebView2）");
+            }
+
             TaskControl.Logger.LogWarning("未安装 Microsoft Edge WebView2 运行时，无法打开 HTML 遮罩");
             Application.Current.Dispatcher.Invoke(() =>
                 Toast.Warning("脚本遮罩需要 Microsoft Edge WebView2 运行时，请安装后重试"));

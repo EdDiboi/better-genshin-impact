@@ -1,9 +1,12 @@
 using BetterGenshinImpact.Core.Config;
 using BetterGenshinImpact.Core.Mask;
 using BetterGenshinImpact.GameTask;
+using BetterGenshinImpact.GameTask.Common;
 using BetterGenshinImpact.GameTask.Runtime;
+using BetterGenshinImpact.Platform.Wine;
 using BetterGenshinImpact.Service.Interface;
 using BetterGenshinImpact.View;
+using Microsoft.Extensions.Logging;
 using System;
 using System.ComponentModel;
 using System.IO;
@@ -28,6 +31,8 @@ public sealed class CustomHtmlMaskService
     private readonly GameRuntimeService _gameRuntimeService;
 
     private MaskWindowState _lastMaskWindowState;
+
+    private bool _wineSkipLogged;
 
     public CustomHtmlMaskService(IConfigService configService, IMaskWindowHost maskWindowHost,
         GameRuntimeService gameRuntimeService)
@@ -91,6 +96,13 @@ public sealed class CustomHtmlMaskService
 
     public void Preview()
     {
+        // macOS (Wine) 下没有 WebView2，无法预览
+        if (WinePlatformAddon.IsRunningOnWine)
+        {
+            TaskControl.Logger.LogWarning("macOS 版不支持自定义 HTML 遮罩（无 WebView2），无法预览");
+            return;
+        }
+
         EnsureDefaultHtmlFile();
         if (HtmlMaskWindow.Reload(PreviewWindowId))
         {
@@ -136,6 +148,18 @@ public sealed class CustomHtmlMaskService
         // 只看当前运行环境，不再沿用上一次绑定留下的句柄
         if ((_gameRuntimeService.Current?.Window.Handle ?? IntPtr.Zero) == IntPtr.Zero || !_maskWindowHost.State.IsVisible)
         {
+            return;
+        }
+
+        // macOS (Wine) 下没有 WebView2，跳过自定义 HTML 遮罩，只记录一次日志
+        if (WinePlatformAddon.IsRunningOnWine)
+        {
+            if (!_wineSkipLogged)
+            {
+                _wineSkipLogged = true;
+                TaskControl.Logger.LogWarning("macOS 版不支持自定义 HTML 遮罩（无 WebView2），已跳过");
+            }
+
             return;
         }
 
