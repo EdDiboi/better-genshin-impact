@@ -6,6 +6,8 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
 using BetterGenshinImpact.Core.Config;
+using BetterGenshinImpact.GameTask.Common;
+using BetterGenshinImpact.Helpers;
 using BetterGenshinImpact.Model;
 using BetterGenshinImpact.Service.Interface;
 using BetterGenshinImpact.View.Windows;
@@ -60,6 +62,14 @@ internal static class MacPackageUpdater
         if (latest is not { } release || release.Build <= currentBuild)
         {
             if (manual) await ThemedMessageBox.InformationAsync("当前已是最新版本！");
+            return;
+        }
+
+        // 自动检查时，若正在执行任务或由命令行启动任务，不弹出会抢走游戏焦点的更新提示。
+        // macOS 上弹窗会成为前台窗口，任务会因“当前获取焦点的窗口不是原神”而失败。
+        if (!manual && (CommandLineOptions.Instance.HasTaskArgs || TaskControl.TaskSemaphore.CurrentCount == 0))
+        {
+            logger.LogInformation("发现新版本：{Title}。正在执行任务，暂不弹出更新提示，可稍后在设置中检查更新", release.Title);
             return;
         }
 
