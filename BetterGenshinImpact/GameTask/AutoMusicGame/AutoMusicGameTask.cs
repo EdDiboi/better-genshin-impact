@@ -87,6 +87,11 @@ public class AutoMusicGameTask : ISoloTask<AutoMusicGameParam, NoData>
     private readonly IntPtr _hWnd;
 
     /// <summary>
+    /// macOS（Wine）下强制使用截图管线的提示是否已输出，整个进程只提示一次
+    /// </summary>
+    private static int _wineCapturePipelineLogged;
+
+    /// <summary>
     /// 运行自动音游：检查分辨率后持续演奏，直到取消。取消时抛出异常
     /// </summary>
     /// <param name="param">任务参数</param>
@@ -119,7 +124,18 @@ public class AutoMusicGameTask : ISoloTask<AutoMusicGameParam, NoData>
             // 计算按键位置
             using var gameCaptureRegion = _runtime.CaptureToRectArea();
 
-            if (_config.AutoMusicGameConfig.UseCapturePipeline)
+            var useCapturePipeline = _config.AutoMusicGameConfig.UseCapturePipeline;
+            if (!useCapturePipeline && BetterGenshinImpact.Platform.Wine.WinePlatformAddon.IsRunningOnWine)
+            {
+                // macOS 上游戏画面由 Metal 绘制，GDI GetPixel 读不到真实画面，无论配置如何都使用截图管线
+                useCapturePipeline = true;
+                if (Interlocked.Exchange(ref _wineCapturePipelineLogged, 1) == 0)
+                {
+                    Logger.LogInformation("{Name}：macOS 下使用截图管线检测音符", "千音雅集");
+                }
+            }
+
+            if (useCapturePipeline)
             {
                 // 截图管线模式：单采集循环驱动全部键位（替代每键独立 GDI 轮询）
                 // 注意：CaptureToRectArea 返回的 SrcMat 在采集宽度大于 1920 时已归一化为 1920x1080，
