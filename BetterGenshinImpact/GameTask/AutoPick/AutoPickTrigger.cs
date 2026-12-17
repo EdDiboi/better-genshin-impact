@@ -311,6 +311,21 @@ public partial class AutoPickTrigger : ITaskTrigger
     /// </summary>
     private int _prevClickFrameIndex = -1;
 
+    /// <summary>
+    /// 上一次为跳过不拾取的选项而滚动交互列表的时间
+    /// </summary>
+    private DateTime _lastOptionScrollTime = DateTime.MinValue;
+
+    /// <summary>
+    /// 滚动交互列表的方向，-1 向下，1 向上；滚到一端后高亮项不再变化时换向
+    /// </summary>
+    private int _optionScrollDirection = -1;
+
+    /// <summary>
+    /// 上一次滚动前高亮的选项
+    /// </summary>
+    private string? _lastScrolledFromOption;
+
     //private int _fastModePickCount = 0;
 
     public void OnCapture(CaptureContent content)
@@ -387,12 +402,14 @@ public partial class AutoPickTrigger : ITaskTrigger
             // 白名单模式下，安全图标排除优先于拾取列表。
             if (isExcludeIcon)
             {
+                ScrollToNextOption(content.CaptureRectArea, "icon");
                 return;
             }
         }
         else if (!config.BlacklistModePickEnabled && isExcludeIcon)
         {
             // 默认不拾取且没有拾取规则直接放弃OCR
+            ScrollToNextOption(content.CaptureRectArea, "icon");
             return;
         }
 
@@ -479,12 +496,14 @@ public partial class AutoPickTrigger : ITaskTrigger
 
             if (DoNotPick(text))
             {
+                ScrollToNextOption(content.CaptureRectArea, text);
                 return;
             }
 
             // 单个字符不拾取，盐、糖除外
             if (text.Length <= 1 && text != "盐" && text != "糖")
             {
+                ScrollToNextOption(content.CaptureRectArea, text);
                 return;
             }
 
@@ -502,6 +521,11 @@ public partial class AutoPickTrigger : ITaskTrigger
                     LogFuzzyPick(content, fuzzyRule, text);
                     InputHub.Foreground.Keyboard.KeyPress(_autoPickAssets.PickVk);
                 }
+                else
+                {
+                    // 高亮的是称赞、对话等不拾取的选项时，列表中可能还有可拾取的物品
+                    ScrollToNextOption(content.CaptureRectArea, text);
+                }
 
                 return;
             }
@@ -518,11 +542,13 @@ public partial class AutoPickTrigger : ITaskTrigger
             if (isExcludeIcon)
             {
                 //Debug.WriteLine("AutoPickTrigger: 物品图标是聊天气泡，一般是NPC对话，不拾取");
+                ScrollToNextOption(content.CaptureRectArea, text);
                 return;
             }
 
             if (_blackList.Contains(text))
             {
+                ScrollToNextOption(content.CaptureRectArea, text);
                 return;
             }
 
@@ -530,6 +556,7 @@ public partial class AutoPickTrigger : ITaskTrigger
             {
                 if (_fuzzyBlackList.Any(item => text.Contains(item)))
                 {
+                    ScrollToNextOption(content.CaptureRectArea, text);
                     return;
                 }
             }
@@ -603,6 +630,37 @@ public partial class AutoPickTrigger : ITaskTrigger
     }
 
 
+    /// <summary>
+    /// 高亮的选项不拾取、但交互列表还有其他选项（右侧有滚轮图标）时，滚动一格让下一个选项高亮，下一帧再判断。
+    /// 例如玩家留言的“称赞”和采集物同时在范围内，游戏默认高亮“称赞”时，原先会一直跳过下面的采集物
+    /// </summary>
+    /// <param name="captureRectArea">当前截图</param>
+    /// <param name="skippedOption">本次跳过的选项文字</param>
+    private void ScrollToNextOption(ImageRegion captureRectArea, string skippedOption)
+    {
+        if (!HasScrollIcon(captureRectArea))
+        {
+            _lastScrolledFromOption = null;
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        if (now - _lastOptionScrollTime < TimeSpan.FromMilliseconds(400))
+        {
+            return;
+        }
+
+        // 滚动后高亮的仍是同一个选项，说明已经到了列表一端，换个方向继续
+        if (_lastScrolledFromOption == skippedOption)
+        {
+            _optionScrollDirection = -_optionScrollDirection;
+        }
+
+        _lastScrolledFromOption = skippedOption;
+        _lastOptionScrollTime = now;
+        InputHub.Foreground.Mouse.VerticalScroll(_optionScrollDirection);
+    }
+
     private bool HasScrollIcon(ImageRegion captureRectArea)
     {
         // 固定区域颜色判断
@@ -621,7 +679,16 @@ public partial class AutoPickTrigger : ITaskTrigger
             return true;
         }
 
+        // macOS 截图经过色彩空间转换，颜色可能有几个单位的偏差
+        if (BetterGenshinImpact.Platform.Wine.WinePlatformAddon.IsRunningOnWine)
+        {
+            return Near(color1, 44, 233, 255) && Near(color2, 255, 255, 255) && Near(color3, 255, 255, 255);
+        }
+
         return false;
+
+        static bool Near(Vec3b c, int b, int g, int r) =>
+            Math.Abs(c.Item0 - b) <= 12 && Math.Abs(c.Item1 - g) <= 12 && Math.Abs(c.Item2 - r) <= 12;
     }
 
 
