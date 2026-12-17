@@ -929,7 +929,17 @@ internal sealed class CharacterDevelopmentStateMachineTask : StateMachineBase<Ch
         using var leftRegion = capture.DeriveCrop(GetLeftTabsRoi());
         using var hsv = leftRegion.SrcMat.CvtColor(ColorConversionCodes.BGR2HSV);
         using var mask = new Mat();
-        Cv2.InRange(hsv, new Scalar(0, 0, 243), new Scalar(30, 19, 249), mask);
+        var activeLow = new Scalar(0, 0, 243);
+        var activeHigh = new Scalar(30, 19, 249);
+        if (BetterGenshinImpact.Platform.Wine.WinePlatformAddon.IsRunningOnWine)
+        {
+            // macOS 截图经过色彩空间转换，颜色可能有几个单位的偏差，放宽范围；
+            // V 上限最多放到 252，仍排除纯白，避免把未选中标签的白色文字也纳入导致误判为已选中
+            (activeLow, activeHigh) = OpenCvCommonHelper.WidenHsvRangeOnWine(activeLow, activeHigh);
+            activeHigh = new Scalar(activeHigh.Val0, activeHigh.Val1, Math.Min(activeHigh.Val2, 252));
+        }
+
+        Cv2.InRange(hsv, activeLow, activeHigh, mask);
         using var binary = mask.CvtColor(ColorConversionCodes.GRAY2BGR);
         var ocrResult = OcrFactory.Paddle.OcrResult(binary);
         var categoryText = GetCategoryText(category);

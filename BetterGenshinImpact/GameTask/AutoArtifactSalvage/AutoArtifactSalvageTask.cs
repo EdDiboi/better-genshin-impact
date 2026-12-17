@@ -921,6 +921,8 @@ public class AutoArtifactSalvageTask : ISoloTask<AutoArtifactSalvageTaskParam, N
         Scalar greenhsv = OpenCvCommonHelper.CommonHSV2OpenCVHSVFull(new Scalar(80, 0.76, 1.00));
         var lowGreen = new Scalar(greenhsv.Val0 - 3, greenhsv.Val1 - 10, greenhsv.Val2 - 5);
         var highGreen = new Scalar(greenhsv.Val0 + 3, greenhsv.Val1 + 10, greenhsv.Val2);
+        // Wine (macOS) 下截图颜色有几个单位的偏差，放宽范围（HSV_FULL，H 最大 255）；Windows 下原样使用
+        (lowGreen, highGreen) = OpenCvCommonHelper.WidenHsvRangeOnWine(lowGreen, highGreen, 255);
         using Mat greenMask = OpenCvCommonHelper.InRangeHsvFull(upperLine, lowGreen, highGreen);
 
         Cv2.Threshold(greenMask, greenMask, 0, 255, ThresholdTypes.Binary); //二值化

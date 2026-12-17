@@ -371,7 +371,9 @@ public static class AvatarRecognition
             foreach (var color in targetColors)
             {
                 using var mask = new Mat();
-                Cv2.InRange(rgbMat, color, color, mask);
+                // Wine (macOS) 下截图颜色有几个单位的偏差，放宽匹配范围；Windows 下仍为精确匹配
+                var (low, high) = OpenCvCommonHelper.WidenRangeOnWine(color, color);
+                Cv2.InRange(rgbMat, low, high, mask);
                 Cv2.BitwiseOr(combinedMask, mask, combinedMask);
             }
 

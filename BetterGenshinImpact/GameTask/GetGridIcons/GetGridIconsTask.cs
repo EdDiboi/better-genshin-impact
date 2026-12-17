@@ -294,6 +294,8 @@ public class GetGridIconsTask : ISoloTask<GetGridIconsParam, NoData>
     {
         Scalar yellowLower = new Scalar(50 - 5, 204 - 5, 255 - 5);
         Scalar yellowUpper = new Scalar(50 + 5, 204 + 5, 255 + 0);
+        // Wine (macOS) 下截图颜色有几个单位的偏差，放宽范围；Windows 下原样使用
+        (yellowLower, yellowUpper) = OpenCvCommonHelper.WidenRangeOnWine(yellowLower, yellowUpper);
         using Mat mask = mat.InRange(yellowLower, yellowUpper);
         var contours = mask.FindContoursAsArray(RetrievalModes.External, ContourApproximationModes.ApproxSimple);
         return contours?.Length ?? 0;

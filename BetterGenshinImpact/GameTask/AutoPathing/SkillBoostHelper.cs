@@ -1412,9 +1412,11 @@ public partial class PathExecutor
             // 体力条区域：1000,430 - 1100,630（1920×1080）
             using var crop = ra.DeriveCrop(1000, 430, 100, 200);
 
-            // #FFC700 → BGR(0, 199, 255)，精确匹配，无色差
+            // #FFC700 → BGR(0, 199, 255)，Windows 下精确匹配
+            // Wine (macOS) 下截图颜色可能有几个单位的偏差，略微放宽；该色饱和度高，偏差有限，用较小容差避免吸入场景色
+            var (staminaLow, staminaHigh) = OpenCvCommonHelper.WidenRangeOnWine(new Scalar(0, 199, 255), new Scalar(0, 199, 255), 5);
             using var mask = new Mat();
-            Cv2.InRange(crop.SrcMat, new Scalar(0, 199, 255), new Scalar(0, 199, 255), mask);
+            Cv2.InRange(crop.SrcMat, staminaLow, staminaHigh, mask);
 
             using var labels = new Mat();
             using var stats = new Mat();
@@ -1500,8 +1502,9 @@ public partial class PathExecutor
     {
         using var capture = _runtime.CaptureToRectArea();
         using var region = capture.DeriveCrop(1595, 1028, 9, 7);
-        using var mask = OpenCvCommonHelper.Threshold(region.SrcMat,
-            new Scalar(242, 223, 39), new Scalar(255, 233, 44));
+        // Wine (macOS) 下截图颜色有几个单位的偏差，放宽范围；Windows 下原样使用
+        var (dashLow, dashHigh) = OpenCvCommonHelper.WidenRangeOnWine(new Scalar(242, 223, 39), new Scalar(255, 233, 44));
+        using var mask = OpenCvCommonHelper.Threshold(region.SrcMat, dashLow, dashHigh);
         using var labels = new Mat();
         using var stats = new Mat();
         using var centroids = new Mat();
@@ -1715,6 +1718,8 @@ public partial class PathExecutor
     /// </summary>
     private static bool HasColoredBlob(Mat src, Scalar lower, Scalar upper, int minArea)
     {
+        // Wine (macOS) 下截图颜色有几个单位的偏差，放宽范围；Windows 下原样使用
+        (lower, upper) = OpenCvCommonHelper.WidenRangeOnWine(lower, upper);
         using var mask = OpenCvCommonHelper.Threshold(src, lower, upper);
         using var labels = new Mat();
         using var stats = new Mat();

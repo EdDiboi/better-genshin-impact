@@ -615,7 +615,9 @@ public partial class AutoSkipTrigger : ITaskTrigger
     {
         // 只提取橙色
         // Cv2.ImWrite($"log/text{DateTime.Now:yyyyMMddHHmmssffff}.png", textMat);
-        using var bMat = OpenCvCommonHelper.Threshold(textMat, new Scalar(243, 195, 48), new Scalar(255, 205, 55));
+        // Wine (macOS) 下截图颜色有几个单位的偏差，放宽范围；Windows 下原样使用
+        var (orangeLow, orangeHigh) = OpenCvCommonHelper.WidenRangeOnWine(new Scalar(243, 195, 48), new Scalar(255, 205, 55));
+        using var bMat = OpenCvCommonHelper.Threshold(textMat, orangeLow, orangeHigh);
         var whiteCount = OpenCvCommonHelper.CountGrayMatColor(bMat, 255);
         var rate = whiteCount * 1.0 / (bMat.Width * bMat.Height);
         Debug.WriteLine($"识别到橙色文字区域占比:{rate}");

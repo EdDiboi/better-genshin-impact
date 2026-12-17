@@ -1,5 +1,6 @@
 using BetterGenshinImpact.Core.Config;
 using BetterGenshinImpact.Core.Input;
+using BetterGenshinImpact.Core.Recognition.OpenCv;
 using BetterGenshinImpact.GameTask.Common;
 using BetterGenshinImpact.GameTask.Common.Element.Assets;
 using BetterGenshinImpact.GameTask.Model.Area;
@@ -210,7 +211,9 @@ public class AutoCookTask : ISoloTask<NoParam, NoData>
         using var rgb = new Mat();
         using var mask = new Mat();
         Cv2.CvtColor(crop.SrcMat, rgb, ColorConversionCodes.BGR2RGB);
-        Cv2.InRange(rgb, TargetCookColor, TargetCookColor, mask);
+        // Wine (macOS) 下截图颜色有几个单位的偏差，放宽匹配范围；Windows 下仍为精确匹配
+        var (low, high) = OpenCvCommonHelper.WidenRangeOnWine(TargetCookColor, TargetCookColor);
+        Cv2.InRange(rgb, low, high, mask);
         return Cv2.CountNonZero(mask);
     }
 }

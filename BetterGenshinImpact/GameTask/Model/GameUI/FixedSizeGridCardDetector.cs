@@ -1,4 +1,5 @@
 using OpenCvSharp;
+using BetterGenshinImpact.Core.Recognition.OpenCv;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -42,7 +43,9 @@ internal static class FixedSizeGridCardDetector
         var parameters = GetParams(layout);
         using var hsv = gridMat.CvtColor(ColorConversionCodes.BGR2HSV);
         using var mask = new Mat();
-        Cv2.InRange(hsv, new Scalar(20, 12, 233), new Scalar(35, 16, 237), mask);
+        // Wine (macOS) 下截图颜色有几个单位的偏差，放宽范围；Windows 下原样使用
+        var (cardLow, cardHigh) = OpenCvCommonHelper.WidenHsvRangeOnWine(new Scalar(20, 12, 233), new Scalar(35, 16, 237));
+        Cv2.InRange(hsv, cardLow, cardHigh, mask);
         using var kernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(5, 5));
         using var closedMask = new Mat();
         Cv2.MorphologyEx(mask, closedMask, MorphTypes.Close, kernel, iterations: 1);

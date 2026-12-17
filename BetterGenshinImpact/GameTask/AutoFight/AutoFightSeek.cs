@@ -49,10 +49,12 @@ namespace BetterGenshinImpact.GameTask.AutoFight
         {
             using var image2 = runtime.CaptureToRectArea();
             using var imageCrop = image2.DeriveCrop(0, 0, image2.Width * 1570 / 1920, image2.Height * 970 / 1080);
+            // Wine (macOS) 下截图颜色有几个单位的偏差，放宽血条颜色范围；Windows 下原样使用
+            var (bloodLow, bloodHigh) = OpenCvCommonHelper.WidenRangeOnWine(scalarLower, scalarHigher);
             using Mat mask2 = OpenCvCommonHelper.Threshold(
                 imageCrop.SrcMat,
-                scalarLower,
-                scalarHigher
+                bloodLow,
+                bloodHigh
             );
 
             using Mat labels2 = new Mat();

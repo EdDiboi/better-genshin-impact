@@ -25,6 +25,8 @@ namespace BetterGenshinImpact.GameTask.AutoFishing
                 Scalar hsv = OpenCvCommonHelper.CommonHSV2OpenCVHSVFull(new Scalar(60, 0.25, 1.00));
                 var lowYellow = new Scalar(hsv.Val0 - 3, hsv.Val1 - 20, hsv.Val2 - 10);
                 var highYellow = new Scalar(hsv.Val0 + 3.5, hsv.Val1 + 40, hsv.Val2);
+                // Wine (macOS) 下截图颜色有几个单位的偏差，放宽范围（HSV_FULL，H 最大 255）；Windows 下原样使用
+                (lowYellow, highYellow) = OpenCvCommonHelper.WidenHsvRangeOnWine(lowYellow, highYellow, 255);
                 using Mat mask = OpenCvCommonHelper.InRangeHsvFull(src, lowYellow, highYellow);
 
                 using Mat threshold = mask.Threshold(0, 255, ThresholdTypes.Binary); //二值化

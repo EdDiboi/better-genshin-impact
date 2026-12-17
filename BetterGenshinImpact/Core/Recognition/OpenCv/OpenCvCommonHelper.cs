@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using OpenCvSharp;
 using System.Diagnostics;
 using System.Linq;
+using BetterGenshinImpact.Platform.Wine;
 
 namespace BetterGenshinImpact.Core.Recognition.OpenCv;
 
@@ -106,9 +107,85 @@ public class OpenCvCommonHelper
         return new Scalar(commonHSV.Val0 / 255 * 180, commonHSV.Val1 * 255, commonHSV.Val2 * 255);
     }
 
+    /// <summary>
+    /// 单色精确匹配（Scalar 为 RGB 顺序）
+    /// Wine (macOS) 下截图经过色彩空间转换与缩放，颜色会有几个单位的偏差，因此放宽为 ±<see cref="WineColorTolerance"/>。
+    /// 纯白/纯黑在色彩空间转换下保持不变，且技能冷却数字等用纯白计数连通域，放宽反而会误判，因此不放宽。
+    /// </summary>
     public static Mat Threshold(Mat src, Scalar s)
     {
+        if (WinePlatformAddon.IsRunningOnWine && !IsPureWhiteOrBlack(s))
+        {
+            var (low, high) = WidenRangeOnWine(s, s);
+            return Threshold(src, low, high);
+        }
+
         return Threshold(src, s, s);
+    }
+
+    // =============================================================
+    //  Wine (macOS) 截图颜色容差
+    //  ScreenCaptureKit 截图经过 Metal 合成、sRGB 色彩空间转换以及可能的缩放，
+    //  与 Windows 下的原始帧相比颜色会有几个单位的偏差，精确或极窄的颜色匹配会失效。
+    //  以下方法仅在 Wine 下放宽范围，Windows 下原样返回。
+    // =============================================================
+
+    /// <summary>
+    /// Wine 下 RGB/BGR 颜色匹配的每通道容差
+    /// </summary>
+    public const int WineColorTolerance = 8;
+
+    /// <summary>
+    /// Wine 下 HSV 色相 (H) 的放宽量
+    /// </summary>
+    public const int WineHueTolerance = 2;
+
+    /// <summary>
+    /// Wine 下 HSV 饱和度/明度 (S/V) 的放宽量
+    /// </summary>
+    public const int WineSvTolerance = 6;
+
+    /// <summary>
+    /// Wine 下将 RGB/BGR 颜色范围每个通道向两侧放宽 tolerance（限制在 0-255），非 Wine 下原样返回
+    /// </summary>
+    public static (Scalar low, Scalar high) WidenRangeOnWine(Scalar low, Scalar high, int tolerance = WineColorTolerance)
+    {
+        if (!WinePlatformAddon.IsRunningOnWine)
+        {
+            return (low, high);
+        }
+
+        return (
+            new Scalar(Clamp(low.Val0 - tolerance, 255), Clamp(low.Val1 - tolerance, 255), Clamp(low.Val2 - tolerance, 255), low.Val3),
+            new Scalar(Clamp(high.Val0 + tolerance, 255), Clamp(high.Val1 + tolerance, 255), Clamp(high.Val2 + tolerance, 255), high.Val3));
+    }
+
+    /// <summary>
+    /// Wine 下将 HSV 颜色范围放宽：H 两侧放宽 <see cref="WineHueTolerance"/>，S/V 两侧放宽 <see cref="WineSvTolerance"/>，非 Wine 下原样返回
+    /// </summary>
+    /// <param name="low">下限</param>
+    /// <param name="high">上限</param>
+    /// <param name="hueMax">H 的最大值：BGR2HSV 为 180，BGR2HSV_FULL 为 255</param>
+    public static (Scalar low, Scalar high) WidenHsvRangeOnWine(Scalar low, Scalar high, double hueMax = 180)
+    {
+        if (!WinePlatformAddon.IsRunningOnWine)
+        {
+            return (low, high);
+        }
+
+        return (
+            new Scalar(Clamp(low.Val0 - WineHueTolerance, hueMax), Clamp(low.Val1 - WineSvTolerance, 255), Clamp(low.Val2 - WineSvTolerance, 255), low.Val3),
+            new Scalar(Clamp(high.Val0 + WineHueTolerance, hueMax), Clamp(high.Val1 + WineSvTolerance, 255), Clamp(high.Val2 + WineSvTolerance, 255), high.Val3));
+    }
+
+    private static double Clamp(double value, double max)
+    {
+        return Math.Min(Math.Max(value, 0), max);
+    }
+
+    private static bool IsPureWhiteOrBlack(Scalar s)
+    {
+        return (s.Val0 >= 255 && s.Val1 >= 255 && s.Val2 >= 255) || (s.Val0 <= 0 && s.Val1 <= 0 && s.Val2 <= 0);
     }
 
     /// <summary>
