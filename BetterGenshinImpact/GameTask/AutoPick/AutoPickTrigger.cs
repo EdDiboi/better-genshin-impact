@@ -326,6 +326,24 @@ public partial class AutoPickTrigger : ITaskTrigger
     /// </summary>
     private string? _lastScrolledFromOption;
 
+    /// <summary>
+    /// 上一帧判定为不拾取的选项。连续两帧都是同一个选项才滚动，避免拾取时文字淡出被误识别（如“霜仙花”识别成“雷仙花”）就滚走
+    /// </summary>
+    private string? _pendingSkippedOption;
+
+    /// <summary>
+    /// 当前这个可滚动列表里已经跳过的选项和滚动次数。列表全是不拾取的选项时（游戏的列表会循环），
+    /// 每项都看过一遍后放慢滚动，既不连续滚轮，又能发现之后靠近的采集物
+    /// </summary>
+    private readonly HashSet<string> _skippedOptionsInList = [];
+
+    private int _optionScrollsInList;
+
+    /// <summary>
+    /// 最近一次看到滚轮图标的时间。列表切换动画时图标会短暂消失，超过 1 秒没看到才认为列表已经关闭
+    /// </summary>
+    private DateTime _lastScrollIconSeenTime = DateTime.MinValue;
+
     //private int _fastModePickCount = 0;
 
     public void OnCapture(CaptureContent content)
@@ -397,20 +415,30 @@ public partial class AutoPickTrigger : ITaskTrigger
             }
         }
 
+        // 当前选项不拾取、但列表还能滚动时，仍识别它的文字，用来判断滚动后高亮项是否变化
+        var skipAfterOcr = false;
         if (config.Mode == AutoPickMode.Whitelist)
         {
             // 白名单模式下，安全图标排除优先于拾取列表。
             if (isExcludeIcon)
             {
-                ScrollToNextOption(content.CaptureRectArea, "icon");
-                return;
+                if (!HasScrollIcon(content.CaptureRectArea))
+                {
+                    return;
+                }
+
+                skipAfterOcr = true;
             }
         }
         else if (!config.BlacklistModePickEnabled && isExcludeIcon)
         {
             // 默认不拾取且没有拾取规则直接放弃OCR
-            ScrollToNextOption(content.CaptureRectArea, "icon");
-            return;
+            if (!HasScrollIcon(content.CaptureRectArea))
+            {
+                return;
+            }
+
+            skipAfterOcr = true;
         }
 
         //if (config.FastModeEnabled && !isExcludeIcon)
@@ -493,6 +521,12 @@ public partial class AutoPickTrigger : ITaskTrigger
         {
             // 处理OCR识别结果，清理无效字符并确保引号配对
             text = ProcessOcrText(text);
+
+            if (skipAfterOcr)
+            {
+                ScrollToNextOption(content.CaptureRectArea, text);
+                return;
+            }
 
             if (DoNotPick(text))
             {
@@ -638,14 +672,33 @@ public partial class AutoPickTrigger : ITaskTrigger
     /// <param name="skippedOption">本次跳过的选项文字</param>
     private void ScrollToNextOption(ImageRegion captureRectArea, string skippedOption)
     {
+        var now = DateTime.UtcNow;
         if (!HasScrollIcon(captureRectArea))
         {
-            _lastScrolledFromOption = null;
+            if (now - _lastScrollIconSeenTime > TimeSpan.FromSeconds(1))
+            {
+                _lastScrolledFromOption = null;
+                _pendingSkippedOption = null;
+                _skippedOptionsInList.Clear();
+                _optionScrollsInList = 0;
+            }
+
             return;
         }
 
-        var now = DateTime.UtcNow;
-        if (now - _lastOptionScrollTime < TimeSpan.FromMilliseconds(400))
+        _lastScrollIconSeenTime = now;
+
+        if (_pendingSkippedOption != skippedOption)
+        {
+            _pendingSkippedOption = skippedOption;
+            return;
+        }
+
+        _skippedOptionsInList.Add(skippedOption);
+        var interval = _optionScrollsInList >= _skippedOptionsInList.Count * 2 + 2
+            ? TimeSpan.FromMilliseconds(1500)
+            : TimeSpan.FromMilliseconds(400);
+        if (now - _lastOptionScrollTime < interval)
         {
             return;
         }
@@ -658,6 +711,11 @@ public partial class AutoPickTrigger : ITaskTrigger
 
         _lastScrolledFromOption = skippedOption;
         _lastOptionScrollTime = now;
+        _optionScrollsInList++;
+        // 滚动后要在新画面上重新确认一次
+        _pendingSkippedOption = null;
+        _logger.LogDebug("交互列表当前选项「{Option}」不拾取，向{Direction}滚动一项", skippedOption,
+            _optionScrollDirection < 0 ? "下" : "上");
         InputHub.Foreground.Mouse.VerticalScroll(_optionScrollDirection);
     }
 
