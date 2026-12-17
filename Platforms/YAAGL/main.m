@@ -24,10 +24,16 @@ static NSDictionary *bridgeEnvironment;
 static BOOL paused;
 static NSTimeInterval stepAsideSince, idleSince, pausedSince;
 static BOOL gameWasOpen;
-// Arguments the companion does not use itself are passed to BetterGI on its first launch,
+// Arguments the companion does not use itself are passed to BetterGI,
 // so schedulers can run tasks the same way as BetterGI.exe on Windows (for example --startGroups NAME).
+// YAAGL makes BetterGI step aside before it starts the game, so they are kept until a BetterGI that received
+// them has seen the game, and passed again when BetterGI reopens after a pause.
 static NSString *dataPath;
 static NSArray<NSString *> *forwardedArguments;
+static NSTimeInterval forwardedSince;
+// BetterGI waits up to 10 minutes for the game window (counted from after its own startup) before it gives up on a task;
+// do not repeat the task after that. Measured with the wall clock, which keeps counting while the Mac sleeps, like BetterGI's wait.
+static const NSTimeInterval forwardedArgumentsLifetime = 660;
 static NSTimeInterval gameSeenSince;
 // Turning off or unplugging the only monitor removes every display. BetterGI cannot create its windows then.
 static BOOL waitingForDisplay;
@@ -183,7 +189,12 @@ static NSTask *launch(NSURL *root, NSURL *payload, NSString *exe, NSArray *args,
         task.terminationHandler = ^(NSTask *task) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 int code = task.terminationStatus;
+                NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+                if (forwardedArguments && NSDate.timeIntervalSinceReferenceDate - forwardedSince > forwardedArgumentsLifetime)
+                    forwardedArguments = nil;
                 if (task.terminationReason == NSTaskTerminationReasonExit && code == restartCode) {
+                    // Like a restart on Windows, the reopened BetterGI does not repeat the command-line task.
+                    forwardedArguments = nil;
                     gameWasOpen = NO;
                     gameSeenSince = 0;
                     if (!testing && !displayAvailable()) {
@@ -203,7 +214,6 @@ static NSTask *launch(NSURL *root, NSURL *payload, NSString *exe, NSArray *args,
                     return;
                 }
                 // Losing the display can crash BetterGI. Reopen it once a display is back instead of quitting.
-                NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
                 if (!testing && (task.terminationReason != NSTaskTerminationReasonExit || code)
                     && (!displayAvailable() || (displayRemovedAt && now - displayRemovedAt < 10))) {
                     fprintf(stderr, "BetterGI exited with status %d after the display went away; it reopens when a display is available.\n", code);
@@ -341,7 +351,10 @@ static void launchBetterGI(void) {
     stepAsideSince = 0;
     closeWaitingWindow();
     NSArray *args = forwardedArguments.count ? forwardedArguments : @[];
-    forwardedArguments = nil;
+    // A BetterGI that opens with the game already running runs the task now. Otherwise keep the arguments:
+    // YAAGL makes this BetterGI step aside before it starts the game, and the BetterGI reopened afterwards needs them.
+    if (!forwardedArguments.count || gameOpen()) forwardedArguments = nil;
+    else forwardedSince = NSDate.timeIntervalSinceReferenceDate;
     betterGI = launch(yaaglRoot, payloadRoot, @"BetterGI.exe", args, bridgeEnvironment);
 }
 
@@ -396,8 +409,14 @@ static void watchLauncher(void) {
             // Start capture when the game opens after BetterGI, as BetterGI does when launched with the game.
             BOOL open = gameWindowVisible();
             if (!open) gameWasOpen = NO, gameSeenSince = 0;
+            // A BetterGI that kept its command-line task and then found the game itself runs it; do not repeat it later.
+            else if (gameWasOpen) forwardedArguments = nil;
             else if (!gameWasOpen && !gameSeenSince) gameSeenSince = now;
-            else if (!gameWasOpen && now - gameSeenSince >= 2 && CaptureServerSendCommand('S')) gameWasOpen = YES;
+            else if (!gameWasOpen && now - gameSeenSince >= 2 && CaptureServerSendCommand('S')) {
+                gameWasOpen = YES;
+                // This BetterGI has seen the game and runs the command-line task itself; do not repeat it after a pause.
+                forwardedArguments = nil;
+            }
             return;
         }
         if (!stepAsideSince) stepAsideSince = now;
