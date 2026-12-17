@@ -171,9 +171,12 @@ public class SystemControl
                && GetGenshinGameProcessNameList(null).Any(p => string.Equals(p, name, StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>
+    /// 当前前台窗口句柄。Wine 下 GetForegroundWindow 偶尔短暂返回 0，宽限期内按上次的前台窗口处理
+    /// </summary>
     public static nint GetForegroundWindowHandle()
     {
-        return (nint)User32.GetForegroundWindow();
+        return Platform.Wine.WineForegroundGrace.GetForegroundWindow();
     }
 
     public static nint FindHandleByProcessName(params string[] names)
@@ -230,7 +233,7 @@ public class SystemControl
     {
         try
         {
-            var hWnd = User32.GetForegroundWindow();
+            var hWnd = GetForegroundWindowHandle();
             _ = User32.GetWindowThreadProcessId(hWnd, out var pid);
             var p = Process.GetProcessById((int)pid);
             return p.ProcessName;

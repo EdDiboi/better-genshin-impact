@@ -86,7 +86,10 @@ public class Win32GameWindow : IGameWindow
         }
     }
 
-    public bool IsForeground => (nint)User32.GetForegroundWindow() == Handle;
+    /// <summary>
+    /// 游戏窗口是否在前台。Wine 下前台句柄短暂为 0 时，宽限期内沿用上次的前台窗口（见 WineForegroundGrace）
+    /// </summary>
+    public bool IsForeground => SystemControl.GetForegroundWindowHandle() == Handle;
 
     public bool IsMinimized => User32.IsIconic(Handle);
 
