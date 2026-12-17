@@ -1303,10 +1303,17 @@ public class TpTask : ITpTask
             {
                 // 同一视野内点击后未出现面板，重试只会重复点击同一位置。
                 
-                // 抛出异常按下 ESC 退出大地图，避免影响后续路径追踪任务
+                // 抛出异常前退出大地图，避免影响后续路径追踪任务。
+                // 第一次 ESC 可能只关闭了未激活点位的详情面板，大地图仍然打开，需确认后再关闭。
                 InputHub.Foreground.Keyboard.KeyPress(User32.VK.VK_ESCAPE);
                 await _runtime.Delay(300, ct);
-                
+                for (var k = 0; k < 3 && IsInBigMapUi(); k++)
+                {
+                    Logger.LogDebug("传送失败后大地图仍未关闭，再次按下 ESC");
+                    InputHub.Foreground.Keyboard.KeyPress(User32.VK.VK_ESCAPE);
+                    await _runtime.Delay(500, ct);
+                }
+
                 throw;
             }
             catch (TpPointNotActivate e)
