@@ -1,8 +1,12 @@
 #import "CaptureServer.h"
 #import "WebWindow.h"
+#import <CoreGraphics/CoreGraphics.h>
 #import <CoreVideo/CoreVideo.h>
+#import <IOKit/pwr_mgt/IOPMLib.h>
 #import <arpa/inet.h>
 #import <netinet/tcp.h>
+#import <os/lock.h>
+#import <stdatomic.h>
 #import <sys/socket.h>
 #import <unistd.h>
 
@@ -140,6 +144,33 @@ static void holdControlConnection(int fd) {
     uint8_t ignored;
     while (recv(fd, &ignored, 1, 0) > 0 || errno == EINTR) {}
     @synchronized (controlClients) { [controlClients removeObject:@(fd)]; }
+}
+
+// A sleeping display stops ScreenCaptureKit. Keep it awake while any capture connection is open.
+static os_unfair_lock captureClientLock = OS_UNFAIR_LOCK_INIT;
+static int captureClients;
+static IOPMAssertionID displayAssertion = kIOPMNullAssertionID;
+
+static void captureClientsChanged(int delta) {
+    os_unfair_lock_lock(&captureClientLock);
+    captureClients += delta;
+    if (captureClients > 0 && displayAssertion == kIOPMNullAssertionID) {
+        if (IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep, kIOPMAssertionLevelOn,
+                                        CFSTR("BetterGI for YAAGL capture"), &displayAssertion) != kIOReturnSuccess)
+            displayAssertion = kIOPMNullAssertionID;
+    } else if (captureClients <= 0 && displayAssertion != kIOPMNullAssertionID) {
+        IOPMAssertionRelease(displayAssertion);
+        displayAssertion = kIOPMNullAssertionID;
+    }
+    os_unfair_lock_unlock(&captureClientLock);
+}
+
+// Adding, removing, waking or rearranging displays invalidates streams and window geometry.
+static atomic_uint displayGeneration;
+
+static void displayReconfigured(CGDirectDisplayID display __attribute__((unused)), CGDisplayChangeSummaryFlags flags,
+                                void *info __attribute__((unused))) {
+    if (!(flags & kCGDisplayBeginConfigurationFlag)) atomic_fetch_add(&displayGeneration, 1);
 }
 
 static BOOL validRegion(const uint32_t r[6]) {
@@ -346,6 +377,8 @@ static void serve(int fd, NSString *token, NSArray<NSString *> *titles, BOOL dia
         return nativeRegion(window.windowID, client, region, diagnostics && changed);
     };
     BOOL first = YES;
+    unsigned generation = atomic_load(&displayGeneration);
+    NSTimeInterval lastRequest = 0, noFrameSince = 0;
     while (transfer(fd, request, sizeof(request), NO)) {
         @autoreleasepool {
             for (int i = 0; i < 10; i++) request[i] = CFSwapInt32LittleToHost(request[i]);
@@ -360,9 +393,34 @@ static void serve(int fd, NSString *token, NSArray<NSString *> *titles, BOOL dia
                 transfer(fd, &accepted, sizeof(accepted), YES);
                 return;
             }
+            if (first) captureClientsChanged(1);
             first = NO;
             if (!validRegion(request)) break;
             NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+            // A client that stopped asking for frames is idle, not stalled. Slow lookups can take a few seconds.
+            if (now - lastRequest > 5) noFrameSince = 0;
+            lastRequest = now;
+            const char *restart = NULL;
+            if (atomic_load(&displayGeneration) != generation) {
+                // Let WindowServer settle, then select the game window again with a new stream.
+                usleep(500000);
+                generation = atomic_load(&displayGeneration);
+                now = NSProcessInfo.processInfo.systemUptime;
+                restart = "the display configuration changed";
+            } else if (noFrameSince && now - noFrameSince > 3) {
+                restart = "no game frame arrived for 3 seconds";
+            }
+            if (restart) {
+                if (window) fprintf(stderr, "Restarting game window capture: %s.\n", restart);
+                [stream close];
+                stream = nil;
+                // Keep a resized window on snapshots: a fresh stream can stay on Wine's old presentation.
+                snapshotFilter = nil;
+                w = h = 0;
+                window = nil;
+                nextLookup = 0;
+                noFrameSince = 0;
+            }
             // Select the game window on first use, and again after it closes or the game restarts.
             if (!window && now >= nextLookup) {
                 window = findWindow(titles, request);
@@ -372,6 +430,7 @@ static void serve(int fd, NSString *token, NSArray<NSString *> *titles, BOOL dia
                                                    NSStringFromRect(window.frame).UTF8String);
             }
             if (!window || !refreshGeometry(&geometry, request, now, readRegion)) {
+                noFrameSince = 0;
                 if (window && !geometry.valid && now >= nextLookup) {
                     // The window may have closed; look again rather than holding a stale one.
                     [stream close];
@@ -410,6 +469,7 @@ static void serve(int fd, NSString *token, NSArray<NSString *> *titles, BOOL dia
                 w = h = 0;
                 window = nil;
                 nextLookup = 0;
+                noFrameSince = 0;
                 uint32_t empty = 0;
                 if (!transfer(fd, &empty, sizeof(empty), YES)) break;
                 continue;
@@ -422,16 +482,20 @@ static void serve(int fd, NSString *token, NSArray<NSString *> *titles, BOOL dia
             } else {
                 frame = [stream copyFrame];
             }
+            if (frame && CVPixelBufferGetWidth(frame) == r[0] && CVPixelBufferGetHeight(frame) == r[1]) noFrameSince = 0;
+            else if (!noFrameSince) noFrameSince = now;
             BOOL sent = sendFrame(fd, frame, r, scratch);
             CVPixelBufferRelease(frame);
             if (!sent) break;
         }
     }
     [stream close];
+    if (!first) captureClientsChanged(-1);
 }
 
 NSDictionary<NSString *, NSString *> *StartCaptureServer(NSArray<NSString *> *titles, BOOL diagnostics, NSError **error) {
     controlClients = [NSMutableSet set];
+    CGDisplayRegisterReconfigurationCallback(displayReconfigured, NULL);
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in addr = {.sin_len=sizeof(addr), .sin_family=AF_INET, .sin_addr.s_addr=htonl(INADDR_LOOPBACK)};
     socklen_t length = sizeof(addr);

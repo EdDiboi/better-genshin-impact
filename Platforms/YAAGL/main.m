@@ -1,4 +1,6 @@
 #import <Cocoa/Cocoa.h>
+#import <IOKit/pwr_mgt/IOPMLib.h>
+#import <fcntl.h>
 #import <libproc.h>
 #import <sys/sysctl.h>
 #import "CaptureServer.h"
@@ -27,6 +29,48 @@ static BOOL gameWasOpen;
 static NSString *dataPath;
 static NSArray<NSString *> *forwardedArguments;
 static NSTimeInterval gameSeenSince;
+// Turning off or unplugging the only monitor removes every display. BetterGI cannot create its windows then.
+static BOOL waitingForDisplay;
+static NSTimeInterval displayRemovedAt, nextDisplayCheck;
+static IOPMAssertionID displayWakeRequest = kIOPMNullAssertionID;
+
+// At least one active display with a usable mode that is not asleep.
+static BOOL displayAvailable(void) {
+    CGDirectDisplayID displays[16];
+    uint32_t count = 0;
+    if (CGGetActiveDisplayList(16, displays, &count) != kCGErrorSuccess) return NO;
+    for (uint32_t i = 0; i < count; i++) {
+        if (CGDisplayIsAsleep(displays[i])) continue;
+        CGDisplayModeRef mode = CGDisplayCopyDisplayMode(displays[i]);
+        BOOL usable = mode && CGDisplayModeGetWidth(mode) > 0 && CGDisplayModeGetHeight(mode) > 0;
+        if (mode) CGDisplayModeRelease(mode);
+        if (usable) return YES;
+    }
+    return NO;
+}
+
+static void displayChanged(CGDirectDisplayID display __attribute__((unused)), CGDisplayChangeSummaryFlags flags,
+                           void *info __attribute__((unused))) {
+    if (!(flags & (kCGDisplayRemoveFlag | kCGDisplayDisabledFlag))) return;
+    dispatch_async(dispatch_get_main_queue(), ^{ displayRemovedAt = NSProcessInfo.processInfo.systemUptime; });
+}
+
+// Write the companion's own messages to host.log; BetterGI and Wine write to wine.log.
+static void redirectHostLog(void) {
+    NSFileManager *fs = NSFileManager.defaultManager;
+    NSURL *logs = [[fs URLsForDirectory:NSLibraryDirectory inDomains:NSUserDomainMask].firstObject
+        URLByAppendingPathComponent:@"Logs/BetterGI for YAAGL"];
+    if (![fs createDirectoryAtURL:logs withIntermediateDirectories:YES attributes:nil error:nil]) return;
+    int logFile = open([logs URLByAppendingPathComponent:@"host.log"].fileSystemRepresentation,
+                   O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    if (logFile < 0) return;
+    fflush(stderr);
+    dup2(logFile, STDERR_FILENO);
+    close(logFile);
+    setvbuf(stderr, NULL, _IOLBF, 0);
+    NSString *build = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"0";
+    fprintf(stderr, "%s BetterGI for YAAGL build %s started.\n", NSDate.date.description.UTF8String, build.UTF8String);
+}
 
 // Quitting the companion also closes the BetterGI it started; ask it to save first.
 static void stopBetterGI(void) {
@@ -99,6 +143,7 @@ static NSURL *chooseLauncher(void) {
 static NSArray<NSString *> *const gameTitles = @[@"Genshin Impact", @"原神", @"YuanShen"];
 static void enterPause(void);
 static void startUpdate(void);
+static void waitForDisplay(void);
 
 static NSTask *launch(NSURL *root, NSURL *payload, NSString *exe, NSArray *args, NSDictionary *bridge) {
     NSTask *task = [NSTask new];
@@ -141,6 +186,10 @@ static NSTask *launch(NSURL *root, NSURL *payload, NSString *exe, NSArray *args,
                 if (task.terminationReason == NSTaskTerminationReasonExit && code == restartCode) {
                     gameWasOpen = NO;
                     gameSeenSince = 0;
+                    if (!testing && !displayAvailable()) {
+                        waitForDisplay();
+                        return;
+                    }
                     betterGI = launch(root, payload, exe, testing ? @[@"--verify"] : @[], bridge);
                     return;
                 }
@@ -151,6 +200,14 @@ static NSTask *launch(NSURL *root, NSURL *payload, NSString *exe, NSArray *args,
                 // A BetterGI asked to step aside may also have been stopped directly when it did not answer.
                 if (!testing && ((task.terminationReason == NSTaskTerminationReasonExit && code == pauseCode) || stepAsideSince)) {
                     enterPause();
+                    return;
+                }
+                // Losing the display can crash BetterGI. Reopen it once a display is back instead of quitting.
+                NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+                if (!testing && (task.terminationReason != NSTaskTerminationReasonExit || code)
+                    && (!displayAvailable() || (displayRemovedAt && now - displayRemovedAt < 10))) {
+                    fprintf(stderr, "BetterGI exited with status %d after the display went away; it reopens when a display is available.\n", code);
+                    waitForDisplay();
                     return;
                 }
                 finish(code, code ? [NSString stringWithFormat:@"Wine exited with status %d. See ~/Library/Logs/BetterGI for YAAGL/wine.log and the BetterGI log folder.", code] : nil);
@@ -271,6 +328,11 @@ static BOOL gameOpen(void) {
 }
 
 static void launchBetterGI(void) {
+    if (!displayAvailable()) {
+        waitForDisplay();
+        return;
+    }
+    waitingForDisplay = NO;
     paused = NO;
     // Command-line tasks start capture themselves. Otherwise the watcher sends 'S' once BetterGI's control
     // link is up, instead of passing "start", which BetterGI treats as a task and then skips its startup checks.
@@ -292,10 +354,41 @@ static void enterPause(void) {
                       @"YAAGL is starting or closing the game. BetterGI reopens once the game window appears. Close this window to quit BetterGI.");
 }
 
+// Wait in the paused state until a display is available, then reopen BetterGI as after a pause.
+static void waitForDisplay(void) {
+    if (!waitingForDisplay) fprintf(stderr, "%s No display is available; waiting before opening BetterGI.\n",
+                                    NSDate.date.description.UTF8String);
+    waitingForDisplay = YES;
+    nextDisplayCheck = 0;
+    paused = YES;
+    betterGI = nil;
+    idleSince = 0;
+    pausedSince = NSProcessInfo.processInfo.systemUptime;
+    showWaitingWindow(@"BetterGI will reopen automatically",
+                      @"No display is available. Turn the monitor on or reconnect it; BetterGI reopens once a display is back. Close this window to quit BetterGI.");
+}
+
 // Coordinate BetterGI with YAAGL's game launch and shutdown.
 static void watchLauncher(void) {
     if (updating) return;
     NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    if (paused && waitingForDisplay) {
+        if (now < nextDisplayCheck) return;
+        nextDisplayCheck = now + 3;
+        if (!displayAvailable()) {
+            // Wakes a display that is only asleep; a powered-off or unplugged monitor stays unavailable.
+            IOPMAssertionDeclareUserActivity(CFSTR("BetterGI for YAAGL waiting for a display"), kIOPMUserActiveLocal, &displayWakeRequest);
+            return;
+        }
+        fprintf(stderr, "%s A display is available again.\n", NSDate.date.description.UTF8String);
+        waitingForDisplay = NO;
+        // Continue as after a pause, which gives WindowServer and the game window a few seconds to settle.
+        idleSince = 0;
+        pausedSince = now;
+        showWaitingWindow(@"BetterGI will reopen automatically",
+                          @"A display is available again. BetterGI reopens in a few seconds. Close this window to quit BetterGI.");
+        return;
+    }
     BOOL waiting = yaaglWaitingForWine();
     if (!paused) {
         if (!waiting || !betterGI.running) {
@@ -547,6 +640,7 @@ int main(int argc, const char *argv[]) {
             return ok ? 0 : 1;
         }
         testing = action == TestWindow || action == TestDirect3D;
+        if (!testing) redirectHostLog();
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationWillTerminateNotification object:nil queue:nil
@@ -580,6 +674,7 @@ int main(int argc, const char *argv[]) {
 
             yaaglRoot = root;
             payloadRoot = payload;
+            CGDisplayRegisterReconfigurationCallback(displayChanged, NULL);
             NSError *serverError = nil;
             bridgeEnvironment = StartCaptureServer(gameTitles, NO, &serverError);
             if (!bridgeEnvironment) finish(1, serverError.localizedDescription);

@@ -306,7 +306,7 @@ public sealed partial class InstalledPluginItemViewModel : ObservableObject
     {
         try
         {
-            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{Entry.Directory}\"") { UseShellExecute = true })?.Dispose();
+            BetterGenshinImpact.Helpers.ShellHelper.OpenFolder(Entry.Directory);
         }
         catch (Exception e)
         {

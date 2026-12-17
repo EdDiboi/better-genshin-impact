@@ -398,7 +398,7 @@ public partial class StorageManagementViewModel : ObservableObject, IDisposable
     {
         try
         {
-            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true });
+            ShellHelper.OpenFolder(folder);
         }
         catch (Exception e)
         {

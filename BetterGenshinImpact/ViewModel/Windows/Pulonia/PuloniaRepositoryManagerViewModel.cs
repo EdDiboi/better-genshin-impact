@@ -299,7 +299,7 @@ public partial class PuloniaRepositoryManagerViewModel : ViewModel
 
     /// <summary>在系统文件管理器查看本地目录。</summary>
     [RelayCommand(CanExecute = nameof(CanOpenDirectory))]
-    private void OpenDirectory() => Process.Start(new ProcessStartInfo(SelectedRepository!.Directory) { UseShellExecute = true });
+    private void OpenDirectory() => BetterGenshinImpact.Helpers.ShellHelper.OpenFolder(SelectedRepository!.Directory);
 
     /// <summary>认证仅写入现有 Windows 凭据项，两个窗口继续共用。</summary>
     [RelayCommand(CanExecute = nameof(CanManage))]

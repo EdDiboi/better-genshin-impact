@@ -53,7 +53,13 @@ internal static class MacOverlayFocus
     private static void OnWindowLoaded(object sender, RoutedEventArgs e)
     {
         if (sender is not Window window) return;
-        if (window is BetterGenshinImpact.View.MaskWindow) UseTransparentOverlayBackground();
+        if (window is BetterGenshinImpact.View.MaskWindow)
+        {
+            UseTransparentOverlayBackground();
+            // 遮罩窗口本身的背景（默认 #01000000）在 macOS 上同样会接住鼠标：点进游戏时点击落在遮罩上，
+            // 游戏收不到这次点击，无法隐藏和锁定指针。没有内容的区域改为完全透明，让点击直接落到游戏窗口
+            window.Background = System.Windows.Media.Brushes.Transparent;
+        }
         var hWnd = new WindowInteropHelper(window).Handle;
         if (hWnd == 0) return;
 

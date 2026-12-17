@@ -69,7 +69,8 @@ public sealed class MaskWindowHost : IMaskWindowHost
             _attached = true;
             _lastReport = null;
             _lastGameActive = true;
-            _desiredVisible = true;
+            // 关闭"遮罩窗口"开关时不显示（布局编辑模式除外）
+            _desiredVisible = _config.MaskEnabled || IsForcedVisibleLocked();
             _desiredBounds = SystemControl.GetCaptureRect(gameHandle);
             _bringToTopPending = true;
         }
@@ -141,7 +142,7 @@ public sealed class MaskWindowHost : IMaskWindowHost
 
     private void OnMaskWindowConfigChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(MaskWindowConfig.OverlayLayoutEditEnabled))
+        if (e.PropertyName is nameof(MaskWindowConfig.OverlayLayoutEditEnabled) or nameof(MaskWindowConfig.MaskEnabled))
         {
             Reevaluate();
         }
@@ -167,8 +168,9 @@ public sealed class MaskWindowHost : IMaskWindowHost
             else
             {
                 var forced = IsForcedVisibleLocked();
-                changed = forced && !_desiredVisible;
-                _desiredVisible |= forced;
+                var desired = forced || (_config.MaskEnabled && _desiredVisible);
+                changed = desired != _desiredVisible;
+                _desiredVisible = desired;
             }
         }
 
@@ -191,6 +193,11 @@ public sealed class MaskWindowHost : IMaskWindowHost
         if (IsForcedVisibleLocked())
         {
             return true;
+        }
+
+        if (!_config.MaskEnabled)
+        {
+            return false;
         }
 
         if (!state.IsCapturing)

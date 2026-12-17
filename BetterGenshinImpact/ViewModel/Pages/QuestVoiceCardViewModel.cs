@@ -111,8 +111,14 @@ public partial class QuestVoiceCardViewModel : ObservableObject
                 .GetFiles("better-genshin-impact*.log")
                 .OrderByDescending(file => file.LastWriteTimeUtc)
                 .FirstOrDefault();
-            var target = latestLog?.FullName ?? logFolder;
-            Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+            if (latestLog == null)
+            {
+                BetterGenshinImpact.Helpers.ShellHelper.OpenFolder(logFolder);
+            }
+            else
+            {
+                Process.Start(new ProcessStartInfo(latestLog.FullName) { UseShellExecute = true });
+            }
         }
         catch (Exception exception) { CommandError = exception.Message; }
     }
@@ -125,7 +131,7 @@ public partial class QuestVoiceCardViewModel : ObservableObject
         {
             var logFolder = Global.Absolute("log");
             Directory.CreateDirectory(logFolder);
-            Process.Start("explorer.exe", logFolder);
+            BetterGenshinImpact.Helpers.ShellHelper.OpenFolder(logFolder);
         }
         catch (Exception exception) { CommandError = exception.Message; }
     }

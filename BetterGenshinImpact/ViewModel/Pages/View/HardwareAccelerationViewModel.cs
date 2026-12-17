@@ -553,7 +553,7 @@ public partial class HardwareAccelerationViewModel : ObservableObject, IViewMode
         try
         {
             Directory.CreateDirectory(_installer.PluginsDirectory);
-            using var process = Process.Start("explorer.exe", _installer.PluginsDirectory);
+            BetterGenshinImpact.Helpers.ShellHelper.OpenFolder(_installer.PluginsDirectory);
         }
         catch (Exception e) { ThemedMessageBox.Show($"无法打开运行库目录：{e.Message}", "打开目录失败"); }
     }
@@ -561,7 +561,7 @@ public partial class HardwareAccelerationViewModel : ObservableObject, IViewMode
     public void OnOpenCacheFolder()
     {
         Directory.CreateDirectory(ResolvedInferenceRuntime.ModelCacheDirectory);
-        using var process = Process.Start("explorer.exe", ResolvedInferenceRuntime.ModelCacheDirectory);
+        BetterGenshinImpact.Helpers.ShellHelper.OpenFolder(ResolvedInferenceRuntime.ModelCacheDirectory);
     }
 
     public async Task StopAsync() { _lifetime.Cancel(); await _operation; }

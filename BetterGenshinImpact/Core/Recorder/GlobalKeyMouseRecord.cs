@@ -5,6 +5,7 @@ using BetterGenshinImpact.GameTask.Common;
 using BetterGenshinImpact.GameTask.Common.Element.Assets;
 using BetterGenshinImpact.GameTask.Runtime;
 using BetterGenshinImpact.Model;
+using BetterGenshinImpact.Platform.Wine;
 using BetterGenshinImpact.Service;
 using BetterGenshinImpact.View.Windows;
 using Gma.System.MouseKeyHook;
@@ -39,6 +40,16 @@ public class GlobalKeyMouseRecord : Singleton<GlobalKeyMouseRecord>
     private IDisposable? _relativeMouseSubscription;
 
     private readonly System.Timers.Timer _timer = new();
+
+    /// <summary>
+    /// [Wine专用] 录制期间对轮询输入源的订阅，未录制或不在 Wine 下时为 null
+    /// </summary>
+    private IDisposable? _winePolledInput;
+
+    /// <summary>
+    /// [Wine专用] 滚轮无法录制的提示只输出一次
+    /// </summary>
+    private static bool _wineWheelWarned;
 
     private bool _isInMainUi = false; // 是否在主界面
 
@@ -92,6 +103,9 @@ public class GlobalKeyMouseRecord : Singleton<GlobalKeyMouseRecord>
                 .Get(inputType)
                 .Subscribe(RelativeMouseMoved);
 
+            // Wine 下没有全局钩子，改由轮询输入源提供按键、鼠标按键和光标移动
+            StartWinePolledInput();
+
             _timer.Start();
             Status = KeyMouseRecorderStatus.Recording;
 
@@ -101,6 +115,7 @@ public class GlobalKeyMouseRecord : Singleton<GlobalKeyMouseRecord>
         catch (Exception ex)
         {
             _timer.Stop();
+            StopWinePolledInput();
             try
             {
                 _relativeMouseSubscription?.Dispose();
@@ -135,6 +150,7 @@ public class GlobalKeyMouseRecord : Singleton<GlobalKeyMouseRecord>
         }
 
         _timer.Stop();
+        StopWinePolledInput();
 
         var recorder = _recorder;
         _recorder = null;
@@ -217,32 +233,91 @@ public class GlobalKeyMouseRecord : Singleton<GlobalKeyMouseRecord>
         }
     }
 
-    public void GlobalHookMouseDown(MouseEventExtArgs e, DateTime time)
+    public void GlobalHookMouseDown(MouseEventExtArgs e, DateTime time) => GlobalHookMouseDown(e.Button, e.X, e.Y, time);
+
+    public void GlobalHookMouseDown(MouseButtons button, int x, int y, DateTime time)
     {
-        // Debug.WriteLine($"MouseDown: {e.Button}");
-        _recorder?.MouseDown(e, time);
+        // Debug.WriteLine($"MouseDown: {button}");
+        _recorder?.MouseDown(button, x, y, time);
     }
 
-    public void GlobalHookMouseUp(MouseEventExtArgs e, DateTime time)
+    public void GlobalHookMouseUp(MouseEventExtArgs e, DateTime time) => GlobalHookMouseUp(e.Button, e.X, e.Y, time);
+
+    public void GlobalHookMouseUp(MouseButtons button, int x, int y, DateTime time)
     {
-        // Debug.WriteLine($"MouseUp: {e.Button}");
-        _recorder?.MouseUp(e, time);
+        // Debug.WriteLine($"MouseUp: {button}");
+        _recorder?.MouseUp(button, x, y, time);
     }
 
-    public void GlobalHookMouseMoveTo(MouseEventExtArgs e, DateTime time)
+    public void GlobalHookMouseMoveTo(MouseEventExtArgs e, DateTime time) => GlobalHookMouseMoveTo(e.X, e.Y, time);
+
+    public void GlobalHookMouseMoveTo(int x, int y, DateTime time)
     {
         if (_isInMainUi)
         {
             return;
         }
-        // Debug.WriteLine($"MouseMove: {e.X}, {e.Y}");
-        _recorder?.MouseMoveTo(e, time);
+        // Debug.WriteLine($"MouseMove: {x}, {y}");
+        _recorder?.MouseMoveTo(x, y, time);
     }
     
     public void GlobalHookMouseWheel(MouseEventExtArgs e, DateTime time)
     {
         // Debug.WriteLine($"MouseWheel: {e.Delta}");
         _recorder?.MouseWheel(e, time);
+    }
+
+    /// <summary>
+    /// [Wine专用] Wine 下没有全局低级钩子，录制期间订阅界面线程上的轮询输入源，
+    /// 按 MouseKeyMonitor 全局钩子回调的方式喂给录制器（同样经过 GlobalHookKeyDown 等方法，录制热键照常被排除）。
+    /// 滚轮无法轮询，Wine 下不会录到滚轮事件
+    /// </summary>
+    private void StartWinePolledInput()
+    {
+        if (!WinePlatformAddon.IsRunningOnWine || _winePolledInput != null)
+        {
+            return;
+        }
+
+        // Wine 下录制结束后收不到松开事件，开始录制时清掉上次残留的按下状态
+        _keyDownState.Clear();
+
+        if (!_wineWheelWarned)
+        {
+            _wineWheelWarned = true;
+            _logger.LogWarning("录制：当前运行在 Wine 下，键鼠改为轮询捕获，鼠标滚轮无法录制");
+        }
+
+        _winePolledInput = WinePolledInput.Subscribe(new WinePolledInputHandlers
+        {
+            KeyDown = (keyData, time) =>
+            {
+                if (Status == KeyMouseRecorderStatus.Recording) GlobalHookKeyDown(new KeyEventArgs(keyData), time);
+            },
+            KeyUp = (keyData, time) =>
+            {
+                if (Status == KeyMouseRecorderStatus.Recording) GlobalHookKeyUp(new KeyEventArgs(keyData), time);
+            },
+            MouseDown = (button, x, y, time) =>
+            {
+                if (Status == KeyMouseRecorderStatus.Recording) GlobalHookMouseDown(button, x, y, time);
+            },
+            MouseUp = (button, x, y, time) =>
+            {
+                if (Status == KeyMouseRecorderStatus.Recording) GlobalHookMouseUp(button, x, y, time);
+            },
+            MouseMove = (x, y, time) =>
+            {
+                if (Status == KeyMouseRecorderStatus.Recording) GlobalHookMouseMoveTo(x, y, time);
+            },
+        });
+    }
+
+    private void StopWinePolledInput()
+    {
+        var subscription = _winePolledInput;
+        _winePolledInput = null;
+        subscription?.Dispose();
     }
 
     private void RelativeMouseMoved(object? sender, RelativeMouseMoveEventArgs e)

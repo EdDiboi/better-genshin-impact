@@ -19,6 +19,12 @@ public sealed class MacWindowCapture : IGameCapture
     private TcpClient? _client;
     private nint _window;
 
+    /// <summary>连续没有帧超过该时长（毫秒）后丢弃连接，下次截图重新连接，配套程序会重建捕获流。</summary>
+    private const long NoFrameReconnectMilliseconds = 3000;
+
+    /// <summary>本轮连续没有帧的起始时刻（Environment.TickCount64），0 表示最近一次截图成功。</summary>
+    private long _noFrameSince;
+
     /// <summary>是否已绑定游戏窗口。</summary>
     public bool IsCapturing => _window != 0;
 
@@ -76,7 +82,9 @@ public sealed class MacWindowCapture : IGameCapture
     {
         lock (_gate)
         {
-            if (!IsCapturing || User32.IsIconic(_window) || !User32.GetClientRect(_window, out var clientRect)
+            if (!IsCapturing) return null;
+            // 最小化等本地判断不重连：只有伴侣程序连续不给画面时才断开重连
+            if (User32.IsIconic(_window) || !User32.GetClientRect(_window, out var clientRect)
                 || !User32.GetWindowRect(_window, out var frame))
                 return null;
             POINT origin = default;
@@ -103,20 +111,49 @@ public sealed class MacWindowCapture : IGameCapture
                 Span<byte> header = stackalloc byte[4];
                 stream.ReadExactly(header);
                 var count = BinaryPrimitives.ReadInt32LittleEndian(header);
-                if (count == 0) return null; // 新会话或大小改变后等待首帧
+                if (count == 0) return NoFrame(); // 新会话或大小改变后等待首帧
                 if (count != checked(width * height * 4)) throw new InvalidDataException("Invalid macOS frame length.");
                 using var bgra = new Mat(height, width, MatType.CV_8UC4);
                 stream.ReadExactly(new Span<byte>((void*)bgra.Data, count));
                 var bgr = bgra.CvtColor(ColorConversionCodes.BGRA2BGR);
+                _noFrameSince = 0;
                 return new GameCaptureFrame(bgr, new RECT(origin.X, origin.Y, origin.X + width, origin.Y + height));
             }
-            catch (Exception ex) when (ex is IOException or SocketException)
+            catch (Exception ex) when (ex is IOException or SocketException or InvalidDataException)
             {
-                _client?.Dispose();
-                _client = null;
+                // 帧长度异常时流中还残留未读数据，同样需要丢弃连接
+                DropClient();
                 throw;
             }
         }
+    }
+
+    /// <summary>
+    /// 记录本次没有帧。连续超过 <see cref="NoFrameReconnectMilliseconds"/> 时丢弃连接，
+    /// 使下次截图重新连接（配套程序的捕获流被重置、显示器变化后可自行恢复）。调用方需持有 _gate。
+    /// </summary>
+    private GameCaptureFrame? NoFrame()
+    {
+        var now = Environment.TickCount64;
+        if (_noFrameSince == 0)
+        {
+            _noFrameSince = now;
+        }
+        else if (now - _noFrameSince > NoFrameReconnectMilliseconds)
+        {
+            // 重新计时：重连后的新会话需要时间产生首帧，避免每次截图都重连
+            DropClient();
+        }
+
+        return null;
+    }
+
+    /// <summary>释放当前连接并清除无帧计时，下次截图时重新连接。调用方需持有 _gate。</summary>
+    private void DropClient()
+    {
+        _client?.Dispose();
+        _client = null;
+        _noFrameSince = 0;
     }
 
     /// <summary>断开会话，宿主收到 EOF 后释放捕获流。</summary>
@@ -125,8 +162,7 @@ public sealed class MacWindowCapture : IGameCapture
         lock (_gate)
         {
             _window = 0;
-            _client?.Dispose();
-            _client = null;
+            DropClient();
         }
     }
 

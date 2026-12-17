@@ -5,6 +5,7 @@ using BetterGenshinImpact.GameTask.Model;
 using BetterGenshinImpact.Service.Interface;
 using BetterGenshinImpact.View.Windows;
 using Fischless.GameCapture;
+using Fischless.GameCapture.MacOS;
 using Microsoft.Extensions.Logging;
 using System;
 using System.Linq;
@@ -34,6 +35,17 @@ public sealed class Win32RuntimeProvider(
         DisableGenshinHdrIfNeeded(config);
 
         var hWnd = SystemControl.FindGenshinImpactHandle();
+        if (hWnd == IntPtr.Zero && MacWindowCapture.IsAvailable)
+        {
+            // macOS 上原神必须由 YAAGL 启动（替换 DLL、steam.exe 包装、DXMT 环境变量），BetterGI 直接启动会出错，只等待游戏窗口出现
+            hWnd = await WaitForMacGameWindowAsync(ct);
+            if (hWnd == IntPtr.Zero)
+            {
+                await ThemedMessageBox.ErrorAsync("未找到原神窗口，请先启动原神！");
+                return null;
+            }
+        }
+
         if (hWnd == IntPtr.Zero)
         {
             var startConfig = config.GenshinStartConfig;
@@ -76,6 +88,32 @@ public sealed class Win32RuntimeProvider(
 
         ct.ThrowIfCancellationRequested();
         return AttachTo(hWnd);
+    }
+
+    /// <summary>
+    /// macOS：等待用户（或定时任务）通过 YAAGL 启动原神，每 2 秒查找一次游戏窗口，最多等待 10 分钟
+    /// </summary>
+    /// <returns>游戏窗口句柄；超时未找到时返回 0</returns>
+    private async Task<nint> WaitForMacGameWindowAsync(CancellationToken ct)
+    {
+        logger.LogInformation("请先在 YAAGL 中启动原神，检测到游戏窗口后会自动继续");
+        var deadline = DateTime.UtcNow.AddMinutes(10);
+        while (DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(2000, ct);
+            var hWnd = SystemControl.FindGenshinImpactHandle();
+            if (hWnd != IntPtr.Zero)
+            {
+                // 与关联启动一致：窗口刚出现时游戏仍在初始化，稍等后重新获取窗口
+                await Task.Delay(2333, ct);
+                var latest = SystemControl.FindGenshinImpactHandle();
+                await Task.Delay(2577, ct);
+                return latest != IntPtr.Zero ? latest : hWnd;
+            }
+        }
+
+        logger.LogWarning("等待 10 分钟仍未检测到原神窗口");
+        return IntPtr.Zero;
     }
 
     /// <summary>

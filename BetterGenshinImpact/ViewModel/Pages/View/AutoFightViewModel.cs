@@ -88,6 +88,6 @@ public partial class AutoFightViewModel : ObservableObject, IViewModel
     [RelayCommand]
     public void OnOpenFightFolder()
     {
-        Process.Start("explorer.exe", Global.Absolute(@"User\AutoFight\"));
+        BetterGenshinImpact.Helpers.ShellHelper.OpenFolder(Global.Absolute(@"User\AutoFight\"));
     }
 }

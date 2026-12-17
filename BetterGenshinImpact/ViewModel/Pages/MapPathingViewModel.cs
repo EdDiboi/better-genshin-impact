@@ -110,7 +110,7 @@ public partial class MapPathingViewModel : ViewModel
             Directory.CreateDirectory(PathJsonPath);
         }
 
-        Process.Start("explorer.exe", PathJsonPath);
+        ShellHelper.OpenFolder(PathJsonPath);
     }
 
     [RelayCommand]
@@ -121,7 +121,7 @@ public partial class MapPathingViewModel : ViewModel
             return;
         }
 
-        Process.Start("explorer.exe", item.ProjectPath);
+        ShellHelper.OpenFolder(item.ProjectPath);
     }
 
     [RelayCommand]

@@ -258,4 +258,287 @@ namespace BetterGenshinImpact.Core.Monitor
             _wineAddon = null;
         }
     }
+
+    /// <summary>
+    /// [Wine专用] 轮询输入源的事件回调。时间为 DateTime.UtcNow，坐标为 GetCursorPos 得到的屏幕坐标
+    /// </summary>
+    public sealed class WinePolledInputHandlers
+    {
+        /// <summary>按键按下，参数为带 Control/Shift/Alt 修饰位的 KeyData，与 Gma 全局钩子给出的一致</summary>
+        public Action<Keys, DateTime>? KeyDown { get; init; }
+
+        /// <summary>按键松开，参数同 KeyDown</summary>
+        public Action<Keys, DateTime>? KeyUp { get; init; }
+
+        /// <summary>鼠标按键按下：按键、屏幕 X、屏幕 Y、时间</summary>
+        public Action<MouseButtons, int, int, DateTime>? MouseDown { get; init; }
+
+        /// <summary>鼠标按键松开：按键、屏幕 X、屏幕 Y、时间</summary>
+        public Action<MouseButtons, int, int, DateTime>? MouseUp { get; init; }
+
+        /// <summary>光标移动：屏幕 X、屏幕 Y、时间</summary>
+        public Action<int, int, DateTime>? MouseMove { get; init; }
+    }
+
+    /// <summary>
+    /// [Wine专用] 轮询式键鼠输入源。
+    /// Wine 下没有可用的全局低级钩子（BetterGI 在 Wine 下从不订阅 Gma 的 GlobalHook），
+    /// 这里在界面线程上用 DispatcherTimer 轮询 GetAsyncKeyState / GetCursorPos，
+    /// 产生虚拟键 0x08..0xFE（不含鼠标键，也不含不分左右的 Shift/Ctrl/Alt，Windows 钩子同样只报左右键）和鼠标按键的按下/松开边沿，以及光标移动事件。
+    /// 只在有订阅者时运行（正在录制键鼠宏，或至少有一个未释放的 JS KeyMouseHook）。
+    /// 限制：
+    /// 1. 鼠标滚轮没有可轮询的状态，无法捕获；
+    /// 2. 只产生边沿，不模拟按住时的系统自动重复按下；
+    /// 3. 两次轮询之间按下又松开的短按靠 0x0001 位补发，该位被进程内所有 GetAsyncKeyState 调用方（包括快捷键轮询）共享，极短的按键可能只被其中一方看到。
+    /// </summary>
+    public static class WinePolledInput
+    {
+        private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(10);
+
+        private const int FirstVk = 0x08;
+        private const int LastVk = 0xFE;
+
+        private const int VkLShift = 0xA0, VkRShift = 0xA1, VkLControl = 0xA2, VkRControl = 0xA3, VkLMenu = 0xA4, VkRMenu = 0xA5;
+
+        private static readonly (Keys Vk, MouseButtons Button)[] MouseVks =
+        [
+            (Keys.LButton, MouseButtons.Left),
+            (Keys.RButton, MouseButtons.Right),
+            (Keys.MButton, MouseButtons.Middle),
+            (Keys.XButton1, MouseButtons.XButton1),
+            (Keys.XButton2, MouseButtons.XButton2),
+        ];
+
+        private static readonly object Gate = new();
+        private static readonly List<WinePolledInputHandlers> Subscribers = [];
+        private static WinePolledInputHandlers[] _snapshot = [];
+
+        // 以下状态只在界面线程上读写
+        private static DispatcherTimer? _timer;
+        private static bool _primed;
+        private static readonly short[] KeyStates = new short[256];
+        private static readonly bool[] DownNow = new bool[256];
+        private static readonly bool[] HeldKeys = new bool[256];
+        private static readonly bool[] HeldBefore = new bool[256];
+        private static readonly bool[] HeldButtons = new bool[5];
+        private static bool _hasCursor;
+        private static int _lastX;
+        private static int _lastY;
+
+        /// <summary>
+        /// 订阅轮询输入。可在任意线程调用，回调在界面线程上触发；释放返回值即退订，没有订阅者时轮询停止
+        /// </summary>
+        public static IDisposable Subscribe(WinePolledInputHandlers handlers)
+        {
+            ArgumentNullException.ThrowIfNull(handlers);
+            lock (Gate)
+            {
+                Subscribers.Add(handlers);
+                _snapshot = Subscribers.ToArray();
+            }
+            RequestUpdate();
+            return new Subscription(handlers);
+        }
+
+        private static void Unsubscribe(WinePolledInputHandlers handlers)
+        {
+            lock (Gate)
+            {
+                if (!Subscribers.Remove(handlers))
+                    return;
+                _snapshot = Subscribers.ToArray();
+            }
+            RequestUpdate();
+        }
+
+        private static void RequestUpdate()
+        {
+            System.Windows.Application.Current?.Dispatcher?.InvokeAsync(UpdateTimer);
+        }
+
+        /// <summary>
+        /// 按订阅者数量启停定时器，只在界面线程上调用
+        /// </summary>
+        private static void UpdateTimer()
+        {
+            bool needed;
+            lock (Gate)
+                needed = Subscribers.Count > 0;
+
+            if (needed && _timer == null)
+            {
+                _primed = false;
+                _timer = new DispatcherTimer(DispatcherPriority.Input) { Interval = PollInterval };
+                _timer.Tick += (_, _) => Poll();
+                _timer.Start();
+                // 立即读一次作为基准，丢掉启动前留下的"按过"标记
+                Poll();
+            }
+            else if (!needed && _timer != null)
+            {
+                _timer.Stop();
+                _timer = null;
+                _primed = false;
+            }
+        }
+
+        private static void Poll()
+        {
+            WinePolledInputHandlers[] subscribers;
+            lock (Gate)
+                subscribers = _snapshot;
+            if (subscribers.Length == 0)
+            {
+                // 状态不再更新，下次有订阅者时重新取基准
+                _primed = false;
+                return;
+            }
+
+            try
+            {
+                var now = DateTime.UtcNow;
+                var priming = !_primed;
+                _primed = true;
+
+                // 1. 光标位置
+                if (Vanara.PInvoke.User32.GetCursorPos(out var cursor))
+                {
+                    var moved = _hasCursor && (cursor.X != _lastX || cursor.Y != _lastY);
+                    _hasCursor = true;
+                    _lastX = cursor.X;
+                    _lastY = cursor.Y;
+                    if (moved && !priming)
+                    {
+                        int x = _lastX, y = _lastY;
+                        foreach (var h in subscribers)
+                            if (h.MouseMove is { } move) Invoke(() => move(x, y, now));
+                    }
+                }
+
+                // 2. 鼠标按键
+                for (var i = 0; i < MouseVks.Length; i++)
+                {
+                    var (vk, button) = MouseVks[i];
+                    var state = WinePlatformAddon.GetAsyncKeyStateRaw(vk);
+                    var down = (state & 0x8000) != 0;
+                    if (priming)
+                    {
+                        HeldButtons[i] = down;
+                        continue;
+                    }
+                    int x = _lastX, y = _lastY;
+                    if (down != HeldButtons[i])
+                    {
+                        HeldButtons[i] = down;
+                        foreach (var h in subscribers)
+                        {
+                            if ((down ? h.MouseDown : h.MouseUp) is { } handler) Invoke(() => handler(button, x, y, now));
+                        }
+                    }
+                    else if (!down && (state & 0x0001) != 0)
+                    {
+                        // 两次轮询之间按下又松开的短按
+                        foreach (var h in subscribers)
+                        {
+                            if (h.MouseDown is { } mouseDown) Invoke(() => mouseDown(button, x, y, now));
+                            if (h.MouseUp is { } mouseUp) Invoke(() => mouseUp(button, x, y, now));
+                        }
+                    }
+                }
+
+                // 3. 键盘：先读完全部状态，再按读到的状态换算修饰位并分发
+                for (var vk = FirstVk; vk <= LastVk; vk++)
+                {
+                    if (IsSkippedVk(vk))
+                        continue;
+                    KeyStates[vk] = WinePlatformAddon.GetAsyncKeyStateRaw((Keys)vk);
+                    DownNow[vk] = (KeyStates[vk] & 0x8000) != 0;
+                }
+                Array.Copy(HeldKeys, HeldBefore, HeldKeys.Length);
+
+                for (var vk = FirstVk; vk <= LastVk; vk++)
+                {
+                    if (IsSkippedVk(vk))
+                        continue;
+                    var down = DownNow[vk];
+                    if (priming)
+                    {
+                        HeldKeys[vk] = down;
+                        continue;
+                    }
+                    if (down != HeldKeys[vk])
+                    {
+                        HeldKeys[vk] = down;
+                        var keyData = (Keys)vk | ModifiersFor(vk);
+                        foreach (var h in subscribers)
+                        {
+                            if ((down ? h.KeyDown : h.KeyUp) is { } handler) Invoke(() => handler(keyData, now));
+                        }
+                    }
+                    else if (!down && (KeyStates[vk] & 0x0001) != 0)
+                    {
+                        var keyData = (Keys)vk | ModifiersFor(vk);
+                        foreach (var h in subscribers)
+                        {
+                            if (h.KeyDown is { } keyDown) Invoke(() => keyDown(keyData, now));
+                            if (h.KeyUp is { } keyUp) Invoke(() => keyUp(keyData, now));
+                        }
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                Debug.WriteLine($"Wine 键鼠轮询出错：{e}");
+            }
+        }
+
+        /// <summary>
+        /// 不轮询的虚拟键：不分左右的 Shift/Ctrl/Alt（Windows 低级钩子只报 LShiftKey 等左右键，避免重复事件）
+        /// </summary>
+        private static bool IsSkippedVk(int vk) => vk is 0x10 or 0x11 or 0x12;
+
+        /// <summary>
+        /// 换算 KeyData 的修饰位。与 Gma 一致：修饰键自身按下时不带自身修饰位，松开时带（钩子回调时系统键状态尚未更新）
+        /// </summary>
+        private static Keys ModifiersFor(int vk)
+        {
+            var mods = Keys.None;
+            if (GroupDown(vk, VkLControl, VkRControl)) mods |= Keys.Control;
+            if (GroupDown(vk, VkLShift, VkRShift)) mods |= Keys.Shift;
+            if (GroupDown(vk, VkLMenu, VkRMenu)) mods |= Keys.Alt;
+            return mods;
+        }
+
+        private static bool GroupDown(int vk, int left, int right)
+        {
+            var source = vk == left || vk == right ? HeldBefore : DownNow;
+            return source[left] || source[right];
+        }
+
+        /// <summary>
+        /// 单个订阅者出错不能影响其他订阅者和后续轮询
+        /// </summary>
+        private static void Invoke(Action action)
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception e)
+            {
+                Debug.WriteLine($"Wine 键鼠轮询回调出错：{e}");
+            }
+        }
+
+        private sealed class Subscription(WinePolledInputHandlers handlers) : IDisposable
+        {
+            private int _disposed;
+
+            public void Dispose()
+            {
+                if (System.Threading.Interlocked.Exchange(ref _disposed, 1) == 0)
+                    Unsubscribe(handlers);
+            }
+        }
+    }
 }

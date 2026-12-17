@@ -243,7 +243,7 @@ public sealed partial class PluginsPageViewModel : ViewModel
         try
         {
             Directory.CreateDirectory(_manager.PluginsDirectory);
-            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{_manager.PluginsDirectory}\"") { UseShellExecute = true })?.Dispose();
+            BetterGenshinImpact.Helpers.ShellHelper.OpenFolder(_manager.PluginsDirectory);
         }
         catch (Exception e)
         {

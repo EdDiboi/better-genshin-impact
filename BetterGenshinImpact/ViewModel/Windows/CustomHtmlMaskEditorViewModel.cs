@@ -100,7 +100,7 @@ public partial class CustomHtmlMaskEditorViewModel : ObservableObject
     private void OnOpenCustomHtmlMaskFolder()
     {
         Directory.CreateDirectory(_customHtmlMaskService.DirectoryPath);
-        Process.Start("explorer.exe", _customHtmlMaskService.DirectoryPath);
+        BetterGenshinImpact.Helpers.ShellHelper.OpenFolder(_customHtmlMaskService.DirectoryPath);
     }
 
     public bool ConfirmClose(Window? owner)

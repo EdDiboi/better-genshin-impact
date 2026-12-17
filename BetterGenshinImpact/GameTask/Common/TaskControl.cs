@@ -1,5 +1,8 @@
 using System;
+using System.IO;
+using System.Net.Sockets;
 using System.Threading;
+using BetterGenshinImpact.GameTask.Common.Exceptions;
 using Fischless.GameCapture;
 using Microsoft.Extensions.Logging;
 using OpenCvSharp;
@@ -33,12 +36,64 @@ public class TaskControl
     private const int MacCaptureRetryCount = 100;
 
     /// <summary>
+    /// macOS 配套截图重试的总时长上限（毫秒）。读帧超时时单次截图可能耗时数秒，避免重试拖到数分钟
+    /// </summary>
+    private const int MacCaptureRetryMaxMilliseconds = 10000;
+
+    /// <summary>
     /// 从指定截图器取一帧，失败时重试 3 次
     /// </summary>
-    /// <exception cref="Exception">多次重试后仍然截图失败</exception>
+    /// <exception cref="CaptureLostException">多次重试后仍然截图失败</exception>
     public static Mat CaptureGameImage(IGameCapture? gameCapture)
     {
-        var captureFrame = gameCapture?.Capture();
+        Exception? lastError = null;
+        var image = TryCaptureOnce(gameCapture, ref lastError);
+        if (image != null)
+        {
+            return image;
+        }
+
+        Logger.LogWarning("截图失败!");
+        // 重试3次。这里只做短暂退避，暂停与焦点检查由调用方的等待负责
+        var isMac = gameCapture is Fischless.GameCapture.MacOS.MacWindowCapture;
+        var retryCount = isMac ? MacCaptureRetryCount : 3;
+        var retryStart = Environment.TickCount64;
+        for (var i = 0; i < retryCount; i++)
+        {
+            image = TryCaptureOnce(gameCapture, ref lastError);
+            if (image != null)
+            {
+                return image;
+            }
+
+            if (isMac && Environment.TickCount64 - retryStart > MacCaptureRetryMaxMilliseconds)
+            {
+                break;
+            }
+
+            Thread.Sleep(CaptureRetryIntervalMilliseconds);
+        }
+
+        throw new CaptureLostException(lastError);
+    }
+
+    /// <summary>
+    /// 取一帧，失败时返回 null。macOS 配套截图连接中断时抛出的 IO 异常视为本次没有帧：
+    /// 截图器已丢弃连接，下次截图会重新连接
+    /// </summary>
+    private static Mat? TryCaptureOnce(IGameCapture? gameCapture, ref Exception? lastError)
+    {
+        GameCaptureFrame? captureFrame;
+        try
+        {
+            captureFrame = gameCapture?.Capture();
+        }
+        catch (Exception ex) when (gameCapture is Fischless.GameCapture.MacOS.MacWindowCapture && ex is (IOException or SocketException))
+        {
+            lastError = ex;
+            return null;
+        }
+
         var image = captureFrame?.Frame;
         if (image != null)
         {
@@ -46,23 +101,7 @@ public class TaskControl
         }
 
         captureFrame?.Dispose();
-        Logger.LogWarning("截图失败!");
-        // 重试3次。这里只做短暂退避，暂停与焦点检查由调用方的等待负责
-        var retryCount = gameCapture is Fischless.GameCapture.MacOS.MacWindowCapture ? MacCaptureRetryCount : 3;
-        for (var i = 0; i < retryCount; i++)
-        {
-            captureFrame = gameCapture?.Capture();
-            image = captureFrame?.Frame;
-            if (image != null)
-            {
-                return image;
-            }
-
-            captureFrame?.Dispose();
-            Thread.Sleep(CaptureRetryIntervalMilliseconds);
-        }
-
-        throw new Exception("尝试多次后,截图失败!");
+        return null;
     }
 
     /// <summary>

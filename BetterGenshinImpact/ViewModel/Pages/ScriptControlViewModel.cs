@@ -2342,7 +2342,17 @@ public partial class ScriptControlViewModel : ViewModel
             foreach (var scriptGroup in sg)
             {
                 ct.ThrowIfCancellationRequested();
-                await _scriptService.RunMulti(runtime, GetNextProjects(scriptGroup), scriptGroup.Name, ct);
+                try
+                {
+                    await _scriptService.RunMulti(runtime, GetNextProjects(scriptGroup), scriptGroup.Name, ct);
+                }
+                catch (BetterGenshinImpact.GameTask.Common.Exceptions.CaptureLostException)
+                {
+                    // 游戏画面持续无法截取，继续执行后续配置组或重新循环只会让脚本空转
+                    _logger.LogError("游戏画面持续无法截取，已停止连续执行配置组{Loop}", loop ? "，不再循环" : "");
+                    return;
+                }
+
                 await Task.Delay(2000, ct);
             }
 

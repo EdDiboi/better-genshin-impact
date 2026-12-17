@@ -760,15 +760,39 @@ public class AutoFightTask : ISoloTask<AutoFightParam, NoData>
                 await runtime.Delay(detectDelayTime, ct);
             }
 
-            using var ra = runtime.CaptureToRectArea();
+            var ra = runtime.CaptureToRectArea();
+            Vec3b b3, whiteTile;
+            bool finished;
+            try
+            {
             //判断整个界面是否有红色色块，如果有，则战继续，否则战斗结束
             // 只提取橙色
             
-            var b3 = ra.SrcMat.At<Vec3b>(50, 790); //进度条颜色
-            var whiteTile = ra.SrcMat.At<Vec3b>(50, 768); //白块
+            b3 = ra.SrcMat.At<Vec3b>(50, 790); //进度条颜色
+            whiteTile = ra.SrcMat.At<Vec3b>(50, 768); //白块
+            finished = IsWhite(whiteTile.Item2, whiteTile.Item1, whiteTile.Item0) &&
+                           IsYellow(b3.Item2, b3.Item1, b3.Item0);
+            // Wine 下编队界面的淡入偶尔比 Windows 慢：主界面已经消失（按 L 生效）但还没认出编队界面时，再补看几帧
+            if (!finished && BetterGenshinImpact.Platform.Wine.WinePlatformAddon.IsRunningOnWine && !Bv.IsInMainUi(ra))
+            {
+                for (var retry = 0; retry < 3 && !finished; retry++)
+                {
+                    await runtime.Delay(150, ct);
+                    ra.Dispose();
+                    ra = runtime.CaptureToRectArea();
+                    b3 = ra.SrcMat.At<Vec3b>(50, 790);
+                    whiteTile = ra.SrcMat.At<Vec3b>(50, 768);
+                    finished = IsWhite(whiteTile.Item2, whiteTile.Item1, whiteTile.Item0) &&
+                               IsYellow(b3.Item2, b3.Item1, b3.Item0);
+                }
+            }
+            }
+            finally
+            {
+                ra.Dispose();
+            }
             InputHub.Foreground.SimulateAction(GIActions.Drop);
-            if (IsWhite(whiteTile.Item2, whiteTile.Item1, whiteTile.Item0) &&
-                IsYellow(b3.Item2, b3.Item1, b3.Item0))
+            if (finished)
             {
                 Logger.LogInformation("识别到战斗结束");
                 //取消正在进行的换队

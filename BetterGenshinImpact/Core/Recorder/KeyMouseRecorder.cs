@@ -156,37 +156,52 @@ public class KeyMouseRecorder
         });
     }
 
-    public void MouseDown(MouseEventExtArgs e, DateTime time)
+    public void MouseDown(MouseEventExtArgs e, DateTime time) => MouseDown(e.Button, e.X, e.Y, time);
+
+    /// <summary>
+    /// 记录鼠标按下，x、y 为屏幕坐标（Wine 下的轮询输入源无法构造 MouseEventExtArgs，直接走这里）
+    /// </summary>
+    public void MouseDown(MouseButtons button, int x, int y, DateTime time)
     {
         MacroEvents.Add(new MacroEvent
         {
             Type = MacroEventType.MouseDown,
-            MouseX = e.X,
-            MouseY = e.Y,
-            MouseButton = e.Button.ToString(),
+            MouseX = x,
+            MouseY = y,
+            MouseButton = button.ToString(),
             Time = (time - StartTime).TotalMilliseconds
         });
     }
 
-    public void MouseUp(MouseEventExtArgs e, DateTime time)
+    public void MouseUp(MouseEventExtArgs e, DateTime time) => MouseUp(e.Button, e.X, e.Y, time);
+
+    /// <summary>
+    /// 记录鼠标松开，x、y 为屏幕坐标
+    /// </summary>
+    public void MouseUp(MouseButtons button, int x, int y, DateTime time)
     {
         MacroEvents.Add(new MacroEvent
         {
             Type = MacroEventType.MouseUp,
-            MouseX = e.X,
-            MouseY = e.Y,
-            MouseButton = e.Button.ToString(),
+            MouseX = x,
+            MouseY = y,
+            MouseButton = button.ToString(),
             Time = (time - StartTime).TotalMilliseconds
         });
     }
 
-    public void MouseMoveTo(MouseEventExtArgs e, DateTime time)
+    public void MouseMoveTo(MouseEventExtArgs e, DateTime time) => MouseMoveTo(e.X, e.Y, time);
+
+    /// <summary>
+    /// 记录鼠标移动到屏幕坐标 x、y
+    /// </summary>
+    public void MouseMoveTo(int x, int y, DateTime time)
     {
         MacroEvents.Add(new MacroEvent
         {
             Type = MacroEventType.MouseMoveTo,
-            MouseX = e.X,
-            MouseY = e.Y,
+            MouseX = x,
+            MouseY = y,
             Time = (time - StartTime).TotalMilliseconds
         });
     }

@@ -107,6 +107,21 @@ namespace BetterGenshinImpact.GameTask
         private DateTime _prevManualGc = DateTime.MinValue;
 
         /// <summary>
+        /// 连续截图失败次数，截图成功后清零。只在 Tick 中读写（持有 _locker）
+        /// </summary>
+        private int _captureFailCount;
+
+        /// <summary>
+        /// 上一次输出截图失败日志的时间，用于限制连续失败时的日志频率
+        /// </summary>
+        private DateTime _captureFailLastLog = DateTime.MinValue;
+
+        /// <summary>
+        /// 连续截图失败时汇总日志的最小间隔（秒）
+        /// </summary>
+        private const double CaptureFailLogIntervalSeconds = 30;
+
+        /// <summary>
         /// 截图器停止或游戏已退出。由 GameRuntimeService 订阅并停止运行环境
         /// </summary>
         public event EventHandler? UiTaskStopTickEvent;
@@ -523,9 +538,15 @@ namespace BetterGenshinImpact.GameTask
 
                 if (bitmap == null)
                 {
-                    _logger.LogWarning("截图失败!");
+                    LogCaptureFailure();
                     return;
                 }
+
+                if (_captureFailCount > 1)
+                {
+                    _logger.LogInformation("截图已恢复（此前连续失败 {Count} 次）", _captureFailCount);
+                }
+                _captureFailCount = 0;
 
                 if (shouldShowPictureInPicture && !active)
                 {
@@ -612,6 +633,25 @@ namespace BetterGenshinImpact.GameTask
                     // 释放调度锁后再发布指标，避免 UI 订阅回调参与实时触发器锁竞争。
                     tickMetrics.Publish(_metricsService);
                 }
+            }
+        }
+
+        /// <summary>
+        /// 记录一次截图失败：首次失败输出一条警告，持续失败时每 30 秒最多输出一条汇总，避免每帧刷屏。只在 Tick 中调用（持有 _locker）
+        /// </summary>
+        private void LogCaptureFailure()
+        {
+            _captureFailCount++;
+            var now = DateTime.Now;
+            if (_captureFailCount == 1)
+            {
+                _logger.LogWarning("截图失败!");
+                _captureFailLastLog = now;
+            }
+            else if ((now - _captureFailLastLog).TotalSeconds >= CaptureFailLogIntervalSeconds)
+            {
+                _logger.LogWarning("连续截图失败 {Count} 次", _captureFailCount);
+                _captureFailLastLog = now;
             }
         }
 

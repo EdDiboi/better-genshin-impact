@@ -493,10 +493,7 @@ public partial class MusicPageViewModel : ViewModel
             return;
         }
 
-        Process.Start(new ProcessStartInfo("explorer.exe", Config.MusicConfig.MusicFolder)
-        {
-            UseShellExecute = true
-        });
+        BetterGenshinImpact.Helpers.ShellHelper.OpenFolder(Config.MusicConfig.MusicFolder);
     }
 
     [RelayCommand]

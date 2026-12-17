@@ -1020,7 +1020,7 @@ public partial class TaskSettingsPageViewModel : ViewModel
             Directory.CreateDirectory(path);
         }
 
-        Process.Start("explorer.exe", path);
+        ShellHelper.OpenFolder(path);
     }
 
     [RelayCommand]
@@ -1039,7 +1039,7 @@ public partial class TaskSettingsPageViewModel : ViewModel
             Directory.CreateDirectory(path);
         }
 
-        Process.Start("explorer.exe", path);
+        ShellHelper.OpenFolder(path);
     }
 
 }

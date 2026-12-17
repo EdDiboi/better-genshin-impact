@@ -134,7 +134,7 @@ public partial class KeyMouseRecordPageViewModel : ViewModel
     [RelayCommand]
     public void OnOpenScriptFolder()
     {
-        Process.Start("explorer.exe", scriptPath);
+        BetterGenshinImpact.Helpers.ShellHelper.OpenFolder(scriptPath);
     }
 
     [RelayCommand]

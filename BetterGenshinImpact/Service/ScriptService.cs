@@ -13,6 +13,7 @@ using BetterGenshinImpact.Core.Script.Group;
 using BetterGenshinImpact.Core.Script.Project;
 using BetterGenshinImpact.GameTask;
 using BetterGenshinImpact.GameTask.AutoGeniusInvokation.Exception;
+using BetterGenshinImpact.GameTask.Common.Exceptions;
 using BetterGenshinImpact.GameTask.Common.Job;
 using BetterGenshinImpact.GameTask.Runtime;
 using BetterGenshinImpact.Service.Interface;
@@ -26,6 +27,21 @@ public partial class ScriptService : IScriptService
 {
     private readonly ILogger<ScriptService> _logger = App.GetLogger<ScriptService>();
     private readonly TaskTriggerDispatcher _triggers;
+
+    /// <summary>
+    /// 连续因截图丢失而失败的脚本数达到该值时，结束本次运行
+    /// </summary>
+    private const int MaxConsecutiveCaptureLostFailures = 3;
+
+    /// <summary>
+    /// 截图丢失后等待游戏画面恢复的最长时间
+    /// </summary>
+    private static readonly TimeSpan CaptureRecoveryTimeout = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// 等待游戏画面恢复时的检查间隔
+    /// </summary>
+    private static readonly TimeSpan CaptureRecoveryPollInterval = TimeSpan.FromSeconds(5);
 
     public ScriptService(TaskTriggerDispatcher triggers)
     {
@@ -130,6 +146,8 @@ public partial class ScriptService : IScriptService
         
         bool fisrt = true;
         var stopwatch = new Stopwatch();
+        // 连续因截图丢失而失败的脚本数，任意脚本未因截图丢失而失败时清零
+        var consecutiveCaptureLost = 0;
         // 月卡检测绑定本轮运行环境
         var blessingOfTheWelkinMoonTask = new BlessingOfTheWelkinMoonTask(runtime);
 
@@ -159,6 +177,7 @@ public partial class ScriptService : IScriptService
 
             for (var i = 0; i < project.RunNum; i++)
             {
+                var captureLost = false;
                 try
                 {
                     _triggers.ClearTriggers();
@@ -167,6 +186,7 @@ public partial class ScriptService : IScriptService
                     stopwatch.Start();
 
                     await ExecuteProject(runtime, project, ct);
+                    consecutiveCaptureLost = 0;
 
                     //多次执行时及时中断
                     if (project.RunNum > 1 && ShouldSkipTask(project))
@@ -187,6 +207,11 @@ public partial class ScriptService : IScriptService
                 {
                     _logger.LogDebug(e, "执行脚本时发生异常");
                     _logger.LogError("执行脚本时发生异常: {Msg}", e.Message);
+                    captureLost = CaptureLostException.IsInChain(e);
+                    if (!captureLost)
+                    {
+                        consecutiveCaptureLost = 0;
+                    }
                 }
                 finally
                 {
@@ -196,6 +221,12 @@ public partial class ScriptService : IScriptService
                     _logger.LogInformation("→ 脚本执行结束: {Name}, 耗时: {Minutes}分{Seconds:0.000}秒", project.Name,
                         elapsedTime.Hours * 60 + elapsedTime.Minutes, elapsedTime.TotalSeconds % 60);
                     _logger.LogInformation("------------------------------");
+                }
+
+                if (captureLost)
+                {
+                    consecutiveCaptureLost++;
+                    await HandleCaptureLostAsync(runtime, consecutiveCaptureLost, groupName, ct);
                 }
 
                 await Task.Delay(1000, ct);
@@ -213,6 +244,84 @@ public partial class ScriptService : IScriptService
         if (!fisrt && !ct.IsCancellationRequested)
         {
             Notify.Event(NotificationEvent.GroupEnd).Success($"配置组{groupName}结束");
+        }
+    }
+
+    /// <summary>
+    /// 脚本因截图丢失而失败后的处理：未达到连续失败上限时等待游戏画面恢复后继续；
+    /// 达到上限或等待超时则记录错误、发送通知，并抛出 <see cref="CaptureLostException"/> 结束本次运行，避免后续脚本空转
+    /// </summary>
+    /// <exception cref="CaptureLostException">游戏画面持续无法截取</exception>
+    private async Task HandleCaptureLostAsync(GameRuntime runtime, int consecutiveCaptureLost, string groupName, CancellationToken ct)
+    {
+        string reason;
+        if (consecutiveCaptureLost < MaxConsecutiveCaptureLostFailures)
+        {
+            _logger.LogWarning("无法截取游戏画面，暂停执行后续脚本，等待游戏画面恢复（每 {Interval} 秒检查一次，最长等待 {Timeout} 分钟）",
+                (int)CaptureRecoveryPollInterval.TotalSeconds, (int)CaptureRecoveryTimeout.TotalMinutes);
+            if (await WaitForCaptureAsync(runtime, ct))
+            {
+                _logger.LogInformation("游戏画面已恢复，继续执行后续脚本");
+                return;
+            }
+
+            reason = $"等待 {(int)CaptureRecoveryTimeout.TotalMinutes} 分钟后仍无法截取游戏画面";
+        }
+        else
+        {
+            reason = $"连续 {consecutiveCaptureLost} 个脚本因无法截取游戏画面而失败";
+        }
+
+        _logger.LogError("{Reason}，配置组 {Name} 停止执行。请检查显示器是否已关闭或断开、游戏窗口是否被最小化或遮挡", reason, groupName);
+        Notify.Event(NotificationEvent.GroupEnd).Error($"配置组{groupName}已停止：{reason}（显示器关闭或断开、游戏被最小化等）");
+        throw new CaptureLostException();
+    }
+
+    /// <summary>
+    /// 每隔一段时间尝试截取一帧，直到成功或超时
+    /// </summary>
+    /// <returns>游戏画面是否已恢复</returns>
+    private async Task<bool> WaitForCaptureAsync(GameRuntime runtime, CancellationToken ct)
+    {
+        var waitStopwatch = Stopwatch.StartNew();
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (runtime.IsStopping)
+            {
+                throw new NormalEndException("游戏运行环境已停止");
+            }
+
+            if (ProbeCapture(runtime))
+            {
+                return true;
+            }
+
+            if (waitStopwatch.Elapsed >= CaptureRecoveryTimeout)
+            {
+                return false;
+            }
+
+            await Task.Delay(CaptureRecoveryPollInterval, ct);
+        }
+    }
+
+    /// <summary>
+    /// 尝试截取一帧并立即释放，不重试
+    /// </summary>
+    private bool ProbeCapture(GameRuntime runtime)
+    {
+        try
+        {
+            using var frame = runtime.Capture.Capture();
+            return frame != null && !frame.Frame.Empty();
+        }
+        catch (Exception e)
+        {
+            // 截图连接中断（IOException、SocketException）或截图器随运行环境停止而被释放时视为本次没有帧，
+            // 运行环境停止交给外层的停止检查处理
+            _logger.LogDebug(e, "等待游戏画面恢复时截图失败");
+            return false;
         }
     }
 

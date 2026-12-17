@@ -105,13 +105,13 @@ public partial class JsListViewModel : ViewModel
     [RelayCommand]
     public void OnOpenScriptsFolder()
     {
-        Process.Start("explorer.exe", scriptPath);
+        BetterGenshinImpact.Helpers.ShellHelper.OpenFolder(scriptPath);
     }
 
     [RelayCommand]
     public void OnOpenScriptProjectFolder(ScriptProject? item)
     {
-        Process.Start("explorer.exe", item == null ? scriptPath : item.ProjectPath);
+        BetterGenshinImpact.Helpers.ShellHelper.OpenFolder(item == null ? scriptPath : item.ProjectPath);
     }
 
     [RelayCommand]

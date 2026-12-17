@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using BetterGenshinImpact.Core.Config;
+using Fischless.GameCapture.MacOS;
 
 namespace BetterGenshinImpact.View.Controls.Webview;
 
@@ -52,11 +53,29 @@ public class WebpagePanel : UserControl
     
     public Action<CoreWebView2NavigationCompletedEventArgs>? OnNavigationCompletedAction { get; set; }
 
+    /// <summary>
+    /// macOS 配套环境下 WebView2 不可用，页面改用系统默认浏览器打开
+    /// </summary>
+    private readonly bool _useMacBrowser;
+
+    /// <summary>
+    /// 页面是否已交给系统默认浏览器打开（仅 macOS 配套环境）
+    /// </summary>
+    public bool IsOpenedInBrowser { get; private set; }
+
     public WebpagePanel()
     {
         if (!WebViewRuntime.IsAvailable)
         {
-            Content = CreateDownloadButton();
+            if (MacWindowCapture.IsAvailable)
+            {
+                _useMacBrowser = true;
+                Content = CreateNoticeText("当前环境不支持软件内网页，页面将在系统默认浏览器中打开。");
+            }
+            else
+            {
+                Content = CreateDownloadButton();
+            }
         }
         else
         {
@@ -183,6 +202,12 @@ public class WebpagePanel : UserControl
 
     public void NavigateToUri(Uri uri)
     {
+        if (_useMacBrowser)
+        {
+            OpenInBrowser(uri);
+            return;
+        }
+
         if (_webView == null)
             return;
 
@@ -193,6 +218,20 @@ public class WebpagePanel : UserControl
 
     public void NavigateToHtml(string htmlContentOrUrl)
     {
+        if (_useMacBrowser)
+        {
+            if (htmlContentOrUrl.StartsWith("file:") || htmlContentOrUrl.StartsWith("http"))
+            {
+                OpenInBrowser(new Uri(htmlContentOrUrl));
+            }
+            else
+            {
+                OpenHtmlInBrowser(htmlContentOrUrl);
+            }
+
+            return;
+        }
+
         // 检查是否是URL（以file:或http开头）
         if (htmlContentOrUrl.StartsWith("file:") || htmlContentOrUrl.StartsWith("http"))
         {
@@ -294,6 +333,94 @@ public class WebpagePanel : UserControl
     {
         _webView?.Dispose();
         _webView = null!;
+    }
+
+    /// <summary>
+    /// macOS 上把 HTML 内容写入临时文件，再用系统默认浏览器打开
+    /// </summary>
+    private void OpenHtmlInBrowser(string html)
+    {
+        string filePath;
+        try
+        {
+            var folder = Global.Absolute(@"Data\tmp");
+            Directory.CreateDirectory(folder);
+            CleanupOldHtmlFiles(folder);
+            filePath = Path.Combine(folder, $"webpage_{DateTime.Now:yyyyMMddHHmmssfff}_{Guid.NewGuid():N}.html");
+            // 写入 BOM，页面未声明编码时浏览器也能正确识别中文
+            File.WriteAllText(filePath, html, new UTF8Encoding(true));
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "写入网页临时文件失败");
+            ShowBrowserNotice($"无法生成网页文件：{e.Message}");
+            return;
+        }
+
+        OpenInBrowser(new Uri(filePath));
+    }
+
+    /// <summary>
+    /// 删除一天前生成的网页临时文件，浏览器打开后不再需要
+    /// </summary>
+    private void CleanupOldHtmlFiles(string folder)
+    {
+        var threshold = DateTime.Now.AddDays(-1);
+        foreach (var file in Directory.EnumerateFiles(folder, "webpage_*.html"))
+        {
+            try
+            {
+                if (File.GetLastWriteTime(file) < threshold)
+                {
+                    File.Delete(file);
+                }
+            }
+            catch (Exception e)
+            {
+                _logger.LogDebug(e, "删除网页临时文件失败：{File}", file);
+            }
+        }
+    }
+
+    /// <summary>
+    /// macOS 上用系统默认浏览器打开链接，并在面板中显示说明
+    /// </summary>
+    private void OpenInBrowser(Uri uri)
+    {
+        try
+        {
+            BetterGenshinImpact.Helpers.ShellHelper.OpenWithMacDefaultApp(uri);
+            IsOpenedInBrowser = true;
+            ShowBrowserNotice("已在系统默认浏览器中打开该页面。");
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "用浏览器打开网页失败：{Uri}", uri);
+            ShowBrowserNotice($"无法用浏览器打开该页面：{e.Message}");
+        }
+    }
+
+    /// <summary>
+    /// 替换面板内容为一段说明（macOS 上没有 WebView，可直接替换）
+    /// </summary>
+    private void ShowBrowserNotice(string message)
+    {
+        Dispatcher.Invoke(() => Content = CreateNoticeText(message));
+    }
+
+    /// <summary>
+    /// 居中显示的说明文字
+    /// </summary>
+    private static TextBlock CreateNoticeText(string message)
+    {
+        return new TextBlock
+        {
+            Text = message,
+            TextWrapping = TextWrapping.Wrap,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(20)
+        };
     }
 
     /// <summary>

@@ -449,7 +449,7 @@ public partial class CommonSettingsPageViewModel : ViewModel
     private void OnOpenCustomHtmlMaskFolder()
     {
         Directory.CreateDirectory(_customHtmlMaskService.DirectoryPath);
-        Process.Start("explorer.exe", _customHtmlMaskService.DirectoryPath);
+        ShellHelper.OpenFolder(_customHtmlMaskService.DirectoryPath);
     }
 
     [RelayCommand]
@@ -521,7 +521,7 @@ public partial class CommonSettingsPageViewModel : ViewModel
             Directory.CreateDirectory(path);
         }
 
-        Process.Start("explorer.exe", path);
+        ShellHelper.OpenFolder(path);
     }
 
     [RelayCommand]
@@ -533,7 +533,7 @@ public partial class CommonSettingsPageViewModel : ViewModel
             Directory.CreateDirectory(path);
         }
 
-        Process.Start("explorer.exe", path);
+        ShellHelper.OpenFolder(path);
     }
 
     /// <summary>
@@ -598,7 +598,7 @@ public partial class CommonSettingsPageViewModel : ViewModel
             Directory.CreateDirectory(path);
         }
 
-        Process.Start("explorer.exe", path);
+        ShellHelper.OpenFolder(path);
     }
 
     [RelayCommand]

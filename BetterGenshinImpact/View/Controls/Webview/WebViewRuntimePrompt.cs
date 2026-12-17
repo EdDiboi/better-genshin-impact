@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using BetterGenshinImpact.Infrastructure.WebView;
 using BetterGenshinImpact.View.Windows;
+using Fischless.GameCapture.MacOS;
 
 namespace BetterGenshinImpact.View.Controls.Webview;
 
@@ -26,6 +27,13 @@ public static class WebViewRuntimePrompt
         if (WebViewRuntime.IsAvailable)
         {
             return true;
+        }
+
+        // macOS（Wine）中无法安装 WebView2 运行时，只说明原因，不引导下载
+        if (MacWindowCapture.IsAvailable)
+        {
+            await ThemedMessageBox.WarningAsync("该功能需要 Microsoft Edge WebView2，macOS 版暂不支持。", "功能不可用");
+            return false;
         }
 
         var result = await ThemedMessageBox.WarningAsync(Message, "缺少 WebView2 运行时", MessageBoxButton.OKCancel,

@@ -860,7 +860,7 @@ public partial class MainWindowViewModel : ObservableObject, IViewModel, IDispos
                 System.Windows.MessageBoxButton.YesNo);
             if (result == System.Windows.MessageBoxResult.Yes)
             {
-                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{backupPath}\"") { UseShellExecute = true });
+                ShellHelper.OpenFolder(backupPath);
             }
         }
         catch (Exception e)

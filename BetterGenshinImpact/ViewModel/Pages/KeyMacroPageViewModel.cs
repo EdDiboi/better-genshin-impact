@@ -210,7 +210,7 @@ public partial class KeyMacroPageViewModel : ViewModel
         try
         {
             Directory.CreateDirectory(_store.DirectoryPath);
-            Process.Start("explorer.exe", _store.DirectoryPath);
+            BetterGenshinImpact.Helpers.ShellHelper.OpenFolder(_store.DirectoryPath);
         }
         catch (Exception e)
         {

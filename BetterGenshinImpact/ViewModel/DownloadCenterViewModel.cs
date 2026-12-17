@@ -177,7 +177,7 @@ public partial class DownloadCenterViewModel : ObservableObject
 
         try
         {
-            Process.Start("explorer.exe", $"/select,\"{path}\"")?.Dispose();
+            BetterGenshinImpact.Helpers.ShellHelper.SelectFile(path);
         }
         catch (Exception e)
         {

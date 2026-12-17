@@ -16,6 +16,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using Vanara.PInvoke;
 
 namespace BetterGenshinImpact.GameTask;
@@ -570,6 +571,12 @@ public class SystemControl
 
     public static void Shutdown()
     {
+        if (Fischless.GameCapture.MacOS.MacWindowCapture.IsAvailable)
+        {
+            ShutdownMac();
+            return;
+        }
+
         try
         {
             // 使用Windows API安全关闭系统
@@ -579,6 +586,26 @@ public class SystemControl
         catch (Exception ex)
         {
             Debug.WriteLine($"Shutdown方法执行出错: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// macOS：Wine 中的 shutdown.exe 只会结束 Wine 会话，通过系统事件让 Mac 在 60 秒后关机
+    /// </summary>
+    private static void ShutdownMac()
+    {
+        try
+        {
+            // Wine 直接执行本机程序，与 MacAppActivation 相同；延迟交给 shell，BetterGI 退出后仍会执行
+            var startInfo = new ProcessStartInfo("/bin/sh") { UseShellExecute = false };
+            startInfo.ArgumentList.Add("-c");
+            startInfo.ArgumentList.Add("exec </dev/null >/dev/null 2>&1; sleep 60; exec /usr/bin/osascript -e 'tell application \"System Events\" to shut down'");
+            Process.Start(startInfo)?.Dispose();
+            Common.TaskControl.Logger.LogWarning("Mac 将在 60 秒后关机，请保存您的工作");
+        }
+        catch (Exception ex)
+        {
+            Common.TaskControl.Logger.LogError(ex, "Mac 关机失败");
         }
     }
 }

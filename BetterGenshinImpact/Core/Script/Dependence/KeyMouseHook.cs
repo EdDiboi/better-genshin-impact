@@ -6,6 +6,7 @@ using System.Windows.Forms;
 using BetterGenshinImpact.Core.Monitor;
 using BetterGenshinImpact.GameTask;
 using BetterGenshinImpact.GameTask.Runtime;
+using BetterGenshinImpact.Platform.Wine;
 using Gma.System.MouseKeyHook;
 using Microsoft.ClearScript;
 using Microsoft.Extensions.Logging;
@@ -42,6 +43,11 @@ public class KeyMouseHook: IDisposable
     private EventHandler<MouseEventExtArgs>? _mouseUpExtHandler;
     private EventHandler<MouseEventExtArgs>? _mouseMoveExtHandler;
     private EventHandler<MouseEventExtArgs>? _mouseWheelExtHandler;
+
+    /// <summary>
+    /// [Wine专用] 对轮询输入源的订阅。Wine 下不碰 Gma 的全局钩子（在脚本线程上装低级钩子会卡住游戏输入）
+    /// </summary>
+    private IDisposable? _winePolledInput;
     
     private readonly object _mouseMoveLock = new();
     private DateTime _lastProcessMouseMoveTime = DateTime.MinValue;
@@ -256,105 +262,11 @@ public class KeyMouseHook: IDisposable
             }
         };
         
-        _mouseDownExtHandler = (_, args) =>
-        {
-            if (_mouseDownCallbacks.Count == 0) return;
-
-            var mouseDownCallbacksCopy = new List<ScriptObject>(_mouseDownCallbacks);
-            var (localX, localY) = ConvertToLocalCoordinates(args.X, args.Y);
-            var buttonStr = args.Button.ToString();
-
-            if (!_eventChannel.Writer.TryWrite(() =>
-                {
-                    foreach (var callback in mouseDownCallbacksCopy)
-                    {
-                        try
-                        {
-                            callback.InvokeAsFunction(buttonStr, localX, localY);
-                        }
-                        catch (Exception ex)
-                        {
-                            HandleCallbackException(ex, "鼠标按下事件");
-                            return;
-                        }
-                    }
-                }))
-            { 
-                _logger.LogWarning("事件队列已满或已关闭，忽略鼠标按下回调");
-            }
-        };
+        _mouseDownExtHandler = (_, args) => RaiseMouseDown(args.Button, args.X, args.Y);
         
-        _mouseUpExtHandler = (_, args) =>
-        {
-            if (_mouseUpCallbacks.Count == 0) return;
-
-            var mouseUpCallbacksCopy = new List<ScriptObject>(_mouseUpCallbacks);
-            var (localX, localY) = ConvertToLocalCoordinates(args.X, args.Y);
-            var buttonStr = args.Button.ToString();
-
-            if (!_eventChannel.Writer.TryWrite(() =>
-                {
-                    foreach (var callback in mouseUpCallbacksCopy)
-                    {
-                        try
-                        {
-                            callback.InvokeAsFunction(buttonStr, localX, localY);
-                        }
-                        catch (Exception ex)
-                        {
-                            HandleCallbackException(ex, "鼠标释放事件");
-                            return;
-                        }
-                    }
-                }))
-            {
-                _logger.LogWarning("事件队列已满或已关闭，忽略鼠标释放回调");
-            }
-        };
+        _mouseUpExtHandler = (_, args) => RaiseMouseUp(args.Button, args.X, args.Y);
         
-        _mouseMoveExtHandler = (_, args) =>
-        {
-            if (_mouseMoveCallbacks.Count == 0) return;
-
-            var now = DateTime.Now;
-            if ((now - _lastProcessMouseMoveTime).TotalMilliseconds < 10) return;
-            _lastProcessMouseMoveTime = now;
-
-            var mouseMoveCallbacksCopy = new List<ScriptObject>(_mouseMoveCallbacks);
-            var (localX, localY) = ConvertToLocalCoordinates(args.X, args.Y);
-
-            if (!_eventChannel.Writer.TryWrite(() =>
-                {
-                    foreach (var callback in mouseMoveCallbacksCopy)
-                    {
-                        
-                        try
-                        {
-                            lock (_mouseMoveLock)
-                            {
-                                if (_mouseMoveCallbackIntervals.TryGetValue(callback, out var interval) &&
-                                    _lastMouseMoveCallbackTimes.TryGetValue(callback, out var lastTime))
-                                {
-                                    var timeSpan = now - lastTime;
-                                    if (timeSpan.TotalMilliseconds >= interval)
-                                    {
-                                        callback.InvokeAsFunction(localX, localY);
-                                        _lastMouseMoveCallbackTimes[callback] = now;
-                                    }
-                                }
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            HandleCallbackException(ex, "鼠标移动事件");
-                            return;
-                        }
-                    }
-                }))
-            {
-                _logger.LogWarning("事件队列已满或已关闭，忽略鼠标移动回调");
-            }
-        };
+        _mouseMoveExtHandler = (_, args) => RaiseMouseMove(args.X, args.Y);
         
         _mouseWheelExtHandler = (_, args) =>
         {
@@ -384,6 +296,35 @@ public class KeyMouseHook: IDisposable
             }
         };
         
+        if (WinePlatformAddon.IsRunningOnWine)
+        {
+            // Wine 下没有可用的全局低级钩子，改为订阅界面线程上的轮询输入源；滚轮无法轮询，OnMouseWheel 在 Wine 下不会触发
+            _winePolledInput = WinePolledInput.Subscribe(new WinePolledInputHandlers
+            {
+                KeyDown = (keyData, _) =>
+                {
+                    if (!_cts.IsCancellationRequested) _keyDownHandler?.Invoke(this, new KeyEventArgs(keyData));
+                },
+                KeyUp = (keyData, _) =>
+                {
+                    if (!_cts.IsCancellationRequested) _keyUpHandler?.Invoke(this, new KeyEventArgs(keyData));
+                },
+                MouseDown = (button, x, y, _) =>
+                {
+                    if (!_cts.IsCancellationRequested) RaiseMouseDown(button, x, y);
+                },
+                MouseUp = (button, x, y, _) =>
+                {
+                    if (!_cts.IsCancellationRequested) RaiseMouseUp(button, x, y);
+                },
+                MouseMove = (x, y, _) =>
+                {
+                    if (!_cts.IsCancellationRequested) RaiseMouseMove(x, y);
+                },
+            });
+            return;
+        }
+
         // 添加事件监听器
         AppHook.KeyDown += _keyDownHandler;
         AppHook.KeyUp += _keyUpHandler;
@@ -391,6 +332,115 @@ public class KeyMouseHook: IDisposable
         AppHook.MouseUpExt += _mouseUpExtHandler;
         AppHook.MouseMoveExt += _mouseMoveExtHandler;
         AppHook.MouseWheelExt += _mouseWheelExtHandler;
+    }
+
+    /// <summary>
+    /// 分发鼠标按下事件，x、y 为屏幕坐标
+    /// </summary>
+    private void RaiseMouseDown(MouseButtons button, int x, int y)
+    {
+        if (_mouseDownCallbacks.Count == 0) return;
+
+        var mouseDownCallbacksCopy = new List<ScriptObject>(_mouseDownCallbacks);
+        var (localX, localY) = ConvertToLocalCoordinates(x, y);
+        var buttonStr = button.ToString();
+
+        if (!_eventChannel.Writer.TryWrite(() =>
+            {
+                foreach (var callback in mouseDownCallbacksCopy)
+                {
+                    try
+                    {
+                        callback.InvokeAsFunction(buttonStr, localX, localY);
+                    }
+                    catch (Exception ex)
+                    {
+                        HandleCallbackException(ex, "鼠标按下事件");
+                        return;
+                    }
+                }
+            }))
+        { 
+            _logger.LogWarning("事件队列已满或已关闭，忽略鼠标按下回调");
+        }
+    }
+
+    /// <summary>
+    /// 分发鼠标释放事件，x、y 为屏幕坐标
+    /// </summary>
+    private void RaiseMouseUp(MouseButtons button, int x, int y)
+    {
+        if (_mouseUpCallbacks.Count == 0) return;
+
+        var mouseUpCallbacksCopy = new List<ScriptObject>(_mouseUpCallbacks);
+        var (localX, localY) = ConvertToLocalCoordinates(x, y);
+        var buttonStr = button.ToString();
+
+        if (!_eventChannel.Writer.TryWrite(() =>
+            {
+                foreach (var callback in mouseUpCallbacksCopy)
+                {
+                    try
+                    {
+                        callback.InvokeAsFunction(buttonStr, localX, localY);
+                    }
+                    catch (Exception ex)
+                    {
+                        HandleCallbackException(ex, "鼠标释放事件");
+                        return;
+                    }
+                }
+            }))
+        {
+            _logger.LogWarning("事件队列已满或已关闭，忽略鼠标释放回调");
+        }
+    }
+
+    /// <summary>
+    /// 分发鼠标移动事件，x、y 为屏幕坐标
+    /// </summary>
+    private void RaiseMouseMove(int x, int y)
+    {
+        if (_mouseMoveCallbacks.Count == 0) return;
+
+        var now = DateTime.Now;
+        if ((now - _lastProcessMouseMoveTime).TotalMilliseconds < 10) return;
+        _lastProcessMouseMoveTime = now;
+
+        var mouseMoveCallbacksCopy = new List<ScriptObject>(_mouseMoveCallbacks);
+        var (localX, localY) = ConvertToLocalCoordinates(x, y);
+
+        if (!_eventChannel.Writer.TryWrite(() =>
+            {
+                foreach (var callback in mouseMoveCallbacksCopy)
+                {
+                    
+                    try
+                    {
+                        lock (_mouseMoveLock)
+                        {
+                            if (_mouseMoveCallbackIntervals.TryGetValue(callback, out var interval) &&
+                                _lastMouseMoveCallbackTimes.TryGetValue(callback, out var lastTime))
+                            {
+                                var timeSpan = now - lastTime;
+                                if (timeSpan.TotalMilliseconds >= interval)
+                                {
+                                    callback.InvokeAsFunction(localX, localY);
+                                    _lastMouseMoveCallbackTimes[callback] = now;
+                                }
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        HandleCallbackException(ex, "鼠标移动事件");
+                        return;
+                    }
+                }
+            }))
+        {
+            _logger.LogWarning("事件队列已满或已关闭，忽略鼠标移动回调");
+        }
     }
     
     /// <summary>
@@ -473,6 +523,20 @@ public class KeyMouseHook: IDisposable
         {
             _cts.Cancel();
             _eventChannel.Writer.TryComplete();
+
+            if (_winePolledInput != null)
+            {
+                // Wine 下从未订阅全局钩子（访问 AppHook 会创建它），只需退订轮询输入源
+                _winePolledInput.Dispose();
+                _winePolledInput = null;
+                _keyDownHandler = null;
+                _keyUpHandler = null;
+                _mouseDownExtHandler = null;
+                _mouseUpExtHandler = null;
+                _mouseMoveExtHandler = null;
+                _mouseWheelExtHandler = null;
+            }
+
             // 移除所有事件监听器
             if (_keyDownHandler != null)
             {

@@ -424,12 +424,14 @@
                     <ui:TextBlock Grid.Row="1"
                                   Grid.Column="0"
                                   Foreground="{ui:ThemeResource TextFillColorTertiaryBrush}"
+                                  Visibility="{Binding HasMacCapture, Mode=OneWay, Converter={StaticResource BooleanToVisibilityRevertConverter}}"
                                   Text="{i18n:T 启动截图器时，如果原神未启动，则自动启动原神。}"
                                   TextWrapping="Wrap" />
                     <ui:ToggleSwitch Grid.Row="0"
                                      Grid.RowSpan="2"
                                      Grid.Column="1"
                                      Margin="0,0,24,0"
+                                     Visibility="{Binding HasMacCapture, Mode=OneWay, Converter={StaticResource BooleanToVisibilityRevertConverter}}"
                                      IsChecked="{Binding Config.GenshinStartConfig.LinkedStartEnabled, Mode=TwoWay}" />
                 </Grid>
             </ui:CardExpander.Header>

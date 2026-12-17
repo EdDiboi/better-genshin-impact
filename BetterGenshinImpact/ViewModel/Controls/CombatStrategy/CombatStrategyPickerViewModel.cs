@@ -313,7 +313,7 @@ public partial class CombatStrategyPickerViewModel : ObservableObject
         try
         {
             Directory.CreateDirectory(folder);
-            Process.Start("explorer.exe", $"\"{folder}\"");
+            BetterGenshinImpact.Helpers.ShellHelper.OpenFolder(folder);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
