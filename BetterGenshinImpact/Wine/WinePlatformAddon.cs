@@ -131,6 +131,11 @@ namespace BetterGenshinImpact.Platform.Wine
             return (GetAsyncKeyState((int)key) & 0x8000) != 0;
         }
 
+        /// <summary>
+        /// [全局静态] 读取按键的原始异步状态：0x8000 表示正按着，0x0001 表示上次读取以来按过
+        /// </summary>
+        public static short GetAsyncKeyStateRaw(Keys key) => GetAsyncKeyState((int)key);
+
         // =============================================================
         //  Part 2: 实例成员 (定时器生命周期管理)
         // =============================================================

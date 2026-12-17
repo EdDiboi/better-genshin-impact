@@ -40,14 +40,19 @@ public class MouseHook
         return SystemControl.IsGameForeground(App.GetService<GameRuntimeService>()?.Current?.Window);
     }
 
-    public void MouseDown(object? sender, MouseEventExtArgs e)
+    public void MouseDown(object? sender, MouseEventExtArgs e) => ButtonDown(e.Button);
+
+    /// <summary>
+    /// 按下鼠标按键。Windows 由全局钩子经 <see cref="MouseDown"/> 调用；Wine 下没有全局钩子，由按键轮询直接调用
+    /// </summary>
+    public void ButtonDown(MouseButtons button)
     {
         if (!IsGameForeground())
         {
             return;
         }
 
-        if (e.Button != MouseButtons.Left && e.Button != MouseButtons.None && e.Button == BindMouse)
+        if (button != MouseButtons.Left && button != MouseButtons.None && button == BindMouse)
         {
             if (ChatUiHotkeyGuard.ShouldBlockHotkey(ConfigPropertyName))
             {
@@ -58,7 +63,7 @@ public class MouseHook
             MouseDownEvent?.Invoke(this, new KeyPressedEventArgs(User32.HotKeyModifiers.MOD_NONE, Keys.None));
             if (IsHold)
             {
-                Task.Run(() => RunAction(e));
+                Task.Run(RunAction);
             }
             else
             {
@@ -72,7 +77,7 @@ public class MouseHook
     /// 长按持续执行
     /// </summary>
     /// <param name="e"></param>
-    private void RunAction(MouseEventExtArgs e)
+    private void RunAction()
     {
         lock (this)
         {
@@ -89,9 +94,14 @@ public class MouseHook
         }
     }
 
-    public void MouseUp(object? sender, MouseEventExtArgs e)
+    public void MouseUp(object? sender, MouseEventExtArgs e) => ButtonUp(e.Button);
+
+    /// <summary>
+    /// 松开鼠标按键，调用方同 <see cref="ButtonDown"/>
+    /// </summary>
+    public void ButtonUp(MouseButtons button)
     {
-        if (e.Button != MouseButtons.Left && e.Button != MouseButtons.None && e.Button == BindMouse)
+        if (button != MouseButtons.Left && button != MouseButtons.None && button == BindMouse)
         {
             IsPressed = false;
             if (IsGameForeground() && !ChatUiHotkeyGuard.ShouldBlockHotkey(ConfigPropertyName))
