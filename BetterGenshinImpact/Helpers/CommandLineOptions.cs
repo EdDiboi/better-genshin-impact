@@ -13,6 +13,7 @@ public class CommandLineOptions
     public const string InstanceArgument = "--instance";
     public const string InstanceNameArgument = "--instance-name";
     public const string RestartFromProcessIdArgument = "--restart-from-pid";
+    public const string LoopArgument = "--loop";
 
     private static CommandLineOptions? _instance;
 
@@ -55,6 +56,11 @@ public class CommandLineOptions
     public string[] GroupNames { get; } = [];
 
     /// <summary>
+    /// --startGroups 时是否循环执行（--loop），与调度器“连续执行”对话框里的循环选项相同
+    /// </summary>
+    public bool LoopGroups { get; }
+
+    /// <summary>
     /// 是否有命令行任务参数（startOneDragon / --startGroups / start）
     /// </summary>
     public bool HasTaskArgs => Action != CommandLineAction.None;
@@ -73,9 +79,10 @@ public class CommandLineOptions
         BetterGiInstanceType instanceType = BetterGiInstanceType.Primary,
         bool hasExplicitInstanceType = false,
         int? restartFromProcessId = null,
-        string? instanceName = null, string? puloniaPlanId = null)
+        string? instanceName = null, string? puloniaPlanId = null, bool loopGroups = false)
     {
         Action = action;
+        LoopGroups = loopGroups;
         OneDragonConfigName = oneDragonConfigName;
         GroupNames = groupNames ?? [];
         InstanceType = instanceType;
@@ -92,6 +99,7 @@ public class CommandLineOptions
         var hasExplicitInstanceType = false;
         int? restartFromProcessId = null;
         string? instanceName = null;
+        var loopGroups = false;
         var commandArgs = new List<string>();
 
         for (var index = 0; index < launchArgs.Length; index++)
@@ -133,6 +141,12 @@ public class CommandLineOptions
                 {
                     restartFromProcessId = parsedProcessId;
                 }
+                continue;
+            }
+
+            if (argument.Equals(LoopArgument, StringComparison.OrdinalIgnoreCase))
+            {
+                loopGroups = true;
                 continue;
             }
 
@@ -187,7 +201,7 @@ public class CommandLineOptions
                 instanceType,
                 hasExplicitInstanceType,
                 restartFromProcessId,
-                instanceName, puloniaPlanId);
+                instanceName, puloniaPlanId, action == CommandLineAction.StartGroups && loopGroups);
         }
     }
 

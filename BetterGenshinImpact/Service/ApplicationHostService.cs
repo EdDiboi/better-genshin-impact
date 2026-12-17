@@ -70,7 +70,7 @@ public class ApplicationHostService(
             case CommandLineAction.StartGroups when cmdOptions.GroupNames.Length > 0:
                 _ = _navigationWindow?.Navigate(typeof(ScriptControlPage));
                 _ = serviceProvider.GetRequiredService<ScriptControlViewModel>()
-                    .OnStartMultiScriptGroupWithNamesAsync(cmdOptions.GroupNames);
+                    .OnStartMultiScriptGroupWithNamesAsync(cmdOptions.GroupNames, cmdOptions.LoopGroups);
                 break;
 
         }
@@ -144,7 +144,7 @@ public class ApplicationHostService(
                         if (cmdOptions.GroupNames.Length > 0)
                         {
                             var scheduler = App.GetService<ScriptControlViewModel>();
-                            scheduler?.OnStartMultiScriptGroupWithNamesAsync(cmdOptions.GroupNames);
+                            scheduler?.OnStartMultiScriptGroupWithNamesAsync(cmdOptions.GroupNames, cmdOptions.LoopGroups);
                         }
                         break;
 

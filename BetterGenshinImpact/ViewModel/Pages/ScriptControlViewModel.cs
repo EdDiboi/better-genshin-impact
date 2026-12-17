@@ -2276,7 +2276,13 @@ public partial class ScriptControlViewModel : ViewModel
         throw new NotImplementedException();
     }
 
-    public async Task OnStartMultiScriptGroupWithNamesAsync(params string[] names)
+    public Task OnStartMultiScriptGroupWithNamesAsync(params string[] names) =>
+        OnStartMultiScriptGroupWithNamesAsync(names, false);
+
+    /// <summary>
+    /// 按名称连续执行配置组，loop 为 true 时与“连续执行”对话框勾选循环相同，直到手动停止
+    /// </summary>
+    public async Task OnStartMultiScriptGroupWithNamesAsync(string[] names, bool loop)
     {
         if (ScriptGroups.Count == 0)
         {
@@ -2298,7 +2304,7 @@ public partial class ScriptControlViewModel : ViewModel
 
         if (scriptGroups.Count > 0)
         {
-            await StartGroups(scriptGroups);
+            await StartGroups(scriptGroups, loop);
         }
         else
         {
