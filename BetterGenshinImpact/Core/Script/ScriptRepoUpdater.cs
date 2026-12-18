@@ -1387,8 +1387,9 @@ public partial class ScriptRepoUpdater : Singleton<ScriptRepoUpdater>
             var localBranch = repo.CreateBranch(branchName, remoteBranch.Tip);
             repo.Branches.Update(localBranch, b => b.TrackedBranch = remoteBranch.CanonicalName);
 
-            // 手动检出HEAD到新分支
-            repo.Refs.UpdateTarget(repo.Refs.Head, localBranch.CanonicalName);
+            // 手动检出HEAD到新分支：必须让 HEAD 以符号引用指向分支，
+            // 传入分支名字符串会被解析为提交并使 HEAD 分离，导致之后每次启动都认为版本不一致而重新拉取。
+            repo.Refs.UpdateTarget(repo.Refs.Head, repo.Refs[localBranch.CanonicalName]);
 
             // 手动检出 repo.json 文件
             CheckoutRepoJson(repo, remoteBranch.Tip);

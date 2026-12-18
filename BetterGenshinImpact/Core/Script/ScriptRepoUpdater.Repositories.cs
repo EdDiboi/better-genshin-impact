@@ -108,6 +108,7 @@ public partial class ScriptRepoUpdater
         directory = ValidateManagedRepositoryDirectory(directory);
         // 临时目录与备份放在同级，名称与仓库目录名无关，避免在长目录名后再叠加随机后缀。
         var parent = Path.GetDirectoryName(directory)!;
+        CleanStaleUpdateDirectories(parent);
         var temporary = Path.Combine(parent, ShortId.NewTemporaryName(".update"));
         var backup = Path.Combine(parent, ShortId.NewTemporaryName(".backup"));
         var updated = await Task.Run(() =>
@@ -118,7 +119,11 @@ public partial class ScriptRepoUpdater
             {
                 using var repository = new Repository(directory);
                 var remote = repository.Network.Remotes["origin"];
-                if (remote?.Url == url && repository.Head.FriendlyName == branch && File.Exists(Path.Combine(directory, "repo.json")))
+                // 旧版本克隆的仓库 HEAD 处于分离状态，此时以本地分支与 HEAD 指向同一提交作为“已检出该分支”的依据。
+                var localBranch = repository.Branches[branch];
+                var onBranch = repository.Head.FriendlyName == branch
+                               || (localBranch?.Tip is not null && repository.Head.Tip?.Sha == localBranch.Tip.Sha);
+                if (remote?.Url == url && onBranch && File.Exists(Path.Combine(directory, "repo.json")))
                 {
                     // 版本和远端都一致时只查询分支 SHA，不重复下载同一内容。
                     var current = repository.Head.Tip?.Sha;
@@ -172,6 +177,24 @@ public partial class ScriptRepoUpdater
         }, ct).ConfigureAwait(false);
         if (updated) ScriptRepositoryStore.Shared.NotifyUpdated(directory);
         return (directory, updated);
+    }
+
+    /// <summary>清理进程被中断时遗留的临时拉取目录（只处理一天前的 .update 目录，不碰备份目录）。</summary>
+    private void CleanStaleUpdateDirectories(string parent)
+    {
+        try
+        {
+            if (!Directory.Exists(parent)) return;
+            foreach (var stale in Directory.EnumerateDirectories(parent, "~*.update"))
+            {
+                if (DateTime.UtcNow - Directory.GetLastWriteTimeUtc(stale) < TimeSpan.FromDays(1)) continue;
+                TryDeleteUpdateDirectory(stale);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogDebug(ex, "清理遗留的临时拉取目录失败: {Directory}", parent);
+        }
     }
 
     /// <summary>清理本次操作的临时或备份目录，保留失败诊断而不覆盖发布结果。</summary>
