@@ -168,9 +168,24 @@ static void captureClientsChanged(int delta) {
 // Adding, removing, waking or rearranging displays invalidates streams and window geometry.
 static atomic_uint displayGeneration;
 
+// Wine can leave parts of BetterGI's windows white after displays come and go, so ask it to
+// repaint once the configuration has settled, and again in case Wine updates its monitor list late.
+static atomic_uint displayChangeTicket;
+
+static void notifyDisplayChange(unsigned ticket, double delay) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
+                   dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        if (atomic_load(&displayChangeTicket) == ticket) CaptureServerSendCommand('D');
+    });
+}
+
 static void displayReconfigured(CGDirectDisplayID display __attribute__((unused)), CGDisplayChangeSummaryFlags flags,
                                 void *info __attribute__((unused))) {
-    if (!(flags & kCGDisplayBeginConfigurationFlag)) atomic_fetch_add(&displayGeneration, 1);
+    if (flags & kCGDisplayBeginConfigurationFlag) return;
+    atomic_fetch_add(&displayGeneration, 1);
+    unsigned ticket = atomic_fetch_add(&displayChangeTicket, 1) + 1;
+    notifyDisplayChange(ticket, 2);
+    notifyDisplayChange(ticket, 8);
 }
 
 static BOOL validRegion(const uint32_t r[6]) {

@@ -30,6 +30,9 @@ internal static class MacCompanionLink
     /// </summary>
     private const byte RunTaskCommand = (byte)'T';
 
+    /// <summary>macOS 的显示器配置已变化：重绘 BetterGI 的窗口。</summary>
+    private const byte DisplayChangedCommand = (byte)'D';
+
     /// <summary>配套程序写入的命令行参数（JSON 字符串数组），位于 BetterGI 目录。</summary>
     private const string TaskFile = "yaagl-task.json";
 
@@ -80,6 +83,11 @@ internal static class MacCompanionLink
                 if (command == RunTaskCommand)
                 {
                     RunForwardedTask();
+                }
+
+                if (command == DisplayChangedCommand)
+                {
+                    MacDisplayRefresh.Request("macOS 显示器配置变化");
                 }
             }
         }

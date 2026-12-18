@@ -65,6 +65,9 @@ namespace BetterGenshinImpact.Platform.Wine
                     // 点击游戏画面时 macOS 的活动程序与 Wine 的前台窗口保持一致
                     MacOverlayFocus.Register(app);
 
+                    // 显示器配置变化后完整重绘窗口，避免部分区域一直是白色
+                    MacDisplayRefresh.Register(app);
+
                     var font = (FontFamily)app.FindResource("TextThemeFontFamily");
                     app.Resources["ContentControlThemeFontFamily"] = font;
 
