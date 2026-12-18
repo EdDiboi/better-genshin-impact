@@ -264,6 +264,13 @@ public static class GameRuntimeExtensions
         {
             if (!runtime.IsOperable())
             {
+                // macOS：游戏仍在最前、只是 Wine 丢失了前台窗口时直接恢复，不算用户切走焦点
+                if (Platform.Wine.MacFocusRepair.TryRestore(window.Handle) && runtime.IsOperable())
+                {
+                    Logger.LogInformation("游戏仍在最前，已恢复 Wine 前台窗口");
+                    return;
+                }
+
                 var name = SystemControl.GetActiveByProcess();
                 Logger.LogWarning($"当前获取焦点的窗口为: {name}，不是原神，暂停");
                 throw new RetryException("当前获取焦点的窗口不是原神");

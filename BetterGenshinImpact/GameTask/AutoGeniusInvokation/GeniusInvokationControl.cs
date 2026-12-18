@@ -120,6 +120,13 @@ public class GeniusInvokationControl
             _runtime.TrySuspend();
             if (!_runtime.IsOperable())
             {
+                // macOS：游戏仍在最前、只是 Wine 丢失了前台窗口时直接恢复
+                if (_runtime.Window.RequiresForeground &&
+                    Platform.Wine.MacFocusRepair.TryRestore(_runtime.Window.Handle) && _runtime.IsOperable())
+                {
+                    return;
+                }
+
                 var name = SystemControl.GetActiveByProcess();
                 _logger.LogWarning($"当前获取焦点的窗口为: {name}，不是原神，暂停");
                 throw new RetryException("当前获取焦点的窗口不是原神");
