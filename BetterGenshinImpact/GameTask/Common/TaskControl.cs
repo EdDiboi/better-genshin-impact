@@ -36,7 +36,8 @@ public class TaskControl
     private const int MacCaptureRetryCount = 100;
 
     /// <summary>
-    /// macOS 配套截图重试的总时长上限（毫秒）。读帧超时时单次截图可能耗时数秒，避免重试拖到数分钟
+    /// macOS 配套截图重试的总时长（毫秒）。需覆盖截图器无帧 3 秒后重新连接并送出第一帧的时间；
+    /// 读帧超时时单次截图可能耗时数秒，也避免重试拖到数分钟
     /// </summary>
     private const int MacCaptureRetryMaxMilliseconds = 10000;
 
@@ -58,7 +59,8 @@ public class TaskControl
         var isMac = gameCapture is Fischless.GameCapture.MacOS.MacWindowCapture;
         var retryCount = isMac ? MacCaptureRetryCount : 3;
         var retryStart = Environment.TickCount64;
-        for (var i = 0; i < retryCount; i++)
+        // macOS 按时长重试：截图器在约 3 秒没有新帧后才重新连接，按次数重试会在新连接送出第一帧之前就放弃
+        for (var i = 0; isMac || i < retryCount; i++)
         {
             image = TryCaptureOnce(gameCapture, ref lastError);
             if (image != null)

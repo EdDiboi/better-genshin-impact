@@ -175,6 +175,8 @@ public partial class ScriptService : IScriptService
                 Notify.Event(NotificationEvent.GroupStart).Success($"配置组{groupName}启动");
             }
 
+            // 画面丢失导致失败的脚本在画面恢复后重新执行一次，避免短暂断开就漏掉这条路线
+            var retriedAfterCaptureLost = false;
             for (var i = 0; i < project.RunNum; i++)
             {
                 var captureLost = false;
@@ -227,6 +229,13 @@ public partial class ScriptService : IScriptService
                 {
                     consecutiveCaptureLost++;
                     await HandleCaptureLostAsync(runtime, consecutiveCaptureLost, groupName, ct);
+                    // 恢复画面可能等了几分钟，重新执行前仍按时段与周期规则判断
+                    if (!retriedAfterCaptureLost && !ShouldSkipTask(project))
+                    {
+                        retriedAfterCaptureLost = true;
+                        _logger.LogInformation("重新执行因画面丢失而中断的脚本: {Name}", project.Name);
+                        i--;
+                    }
                 }
 
                 await Task.Delay(1000, ct);
@@ -261,7 +270,7 @@ public partial class ScriptService : IScriptService
                 (int)CaptureRecoveryPollInterval.TotalSeconds, (int)CaptureRecoveryTimeout.TotalMinutes);
             if (await WaitForCaptureAsync(runtime, ct))
             {
-                _logger.LogInformation("游戏画面已恢复，继续执行后续脚本");
+                _logger.LogInformation("游戏画面已恢复，继续执行");
                 return;
             }
 
@@ -269,7 +278,7 @@ public partial class ScriptService : IScriptService
         }
         else
         {
-            reason = $"连续 {consecutiveCaptureLost} 个脚本因无法截取游戏画面而失败";
+            reason = $"连续 {consecutiveCaptureLost} 次执行脚本时无法截取游戏画面";
         }
 
         _logger.LogError("{Reason}，配置组 {Name} 停止执行。请检查显示器是否已关闭或断开、游戏窗口是否被最小化或遮挡", reason, groupName);
