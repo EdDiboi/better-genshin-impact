@@ -20,7 +20,7 @@ If a standard YAAGL edition and a custom data folder coexist, you can select the
 open -a "./BetterGI for YAAGL.app" --args --yaagl-data "/absolute/path/to/your/YAAGL data"
 ```
 
-To run BetterGI tasks from a scheduler or script, pass BetterGI's own command-line arguments to the companion. They reach BetterGI when it starts, for example `open -a "BetterGI for YAAGL" --args --startGroups "Group name"`. Quitting the companion also saves and closes BetterGI.
+To run BetterGI tasks from a scheduler or script, pass BetterGI's own command-line arguments to the companion with `open -n`, for example `open -n -a "BetterGI for YAAGL" --args --startGroups "Group name"`. If the companion is not running, it starts and BetterGI runs the task. If it is already running, the new copy hands the arguments to it and exits, and the running BetterGI starts the groups unless a task is already running. Without `-n`, macOS only brings the running companion to the front and drops the arguments. Quitting the companion also saves and closes BetterGI.
 
 Wine applies the legacy Windows pointer acceleration to injected relative mouse movement, and its raw input reports the accelerated distance, while Windows raw input does not. Without a correction, BetterGI's camera turns would be two to four times too large. Under Wine, BetterGI splits each relative movement into steps whose accelerated total matches the requested distance. Your own mouse settings are not changed.
 

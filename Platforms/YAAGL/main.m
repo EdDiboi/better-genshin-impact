@@ -1,6 +1,7 @@
 #import <Cocoa/Cocoa.h>
 #import <IOKit/pwr_mgt/IOPMLib.h>
 #import <fcntl.h>
+#import <sys/file.h>
 #import <libproc.h>
 #import <sys/sysctl.h>
 #import "CaptureServer.h"
@@ -11,9 +12,13 @@ static const int restartCode = 75;
 static const int pauseCode = 76;
 // BetterGI exits with this code after writing the download address of a newer package to yaagl-update.txt.
 static const int updateCode = 77;
-// Folders the package does not contain: settings, task groups, scripts, plugins and logs. An update never touches them.
+// The user's folders: settings, task groups, scripts, plugins and logs. An update does not replace them;
+// of User it only refreshes the translations the package ships (User/I18n).
 static NSArray<NSString *> *const userFolders = @[@"User", @"Data", @"Plugins", @"Repos", @"log"];
 static BOOL updating;
+// Held by the copy of the companion that runs BetterGI, from startup until it starts to quit.
+static int instanceLock = -1;
+static id forwardObserver;
 static BOOL testing;
 static NSTask *fixture, *betterGI;
 static NSWindow *waitingWindow;
@@ -89,6 +94,11 @@ static void stopBetterGI(void) {
 }
 
 static void finish(int code, NSString *message) {
+    // Stop accepting task arguments from other copies and let one of them take over while this copy quits.
+    if (forwardObserver) [NSDistributedNotificationCenter.defaultCenter removeObserver:forwardObserver];
+    forwardObserver = nil;
+    if (instanceLock >= 0) close(instanceLock);
+    instanceLock = -1;
     if (fixture.running) [fixture terminate];
     stopBetterGI();
     if (message) {
@@ -150,6 +160,18 @@ static NSArray<NSString *> *const gameTitles = @[@"Genshin Impact", @"原神", @
 static void enterPause(void);
 static void startUpdate(void);
 static void waitForDisplay(void);
+static void showWaitingWindow(NSString *heading, NSString *message);
+// A BetterGI that crashes while starting (for example WPF failing on a monitor Wine still lists after a display
+// change) is reopened a few times, with a growing delay, instead of quitting the companion.
+static NSTimeInterval betterGIStartedAt, retryNotBefore;
+static int startupFailures;
+static const int startupRetryLimit = 10;
+static const NSTimeInterval startupWindow = 45;
+// Task arguments another copy of the companion passed (for example from a scheduler). They go to the running
+// BetterGI over the control link once it is up, or to the next BetterGI's command line if none is running.
+static NSArray<NSString *> *pendingForward;
+static NSString *const forwardNotification = @"org.bettergi.yaagl.forward-arguments";
+static NSString *const forwardAckNotification = @"org.bettergi.yaagl.forward-arguments-received";
 
 static NSTask *launch(NSURL *root, NSURL *payload, NSString *exe, NSArray *args, NSDictionary *bridge) {
     NSTask *task = [NSTask new];
@@ -177,6 +199,13 @@ static NSTask *launch(NSURL *root, NSURL *payload, NSString *exe, NSArray *args,
         NSError *error = nil;
         if (![fs createDirectoryAtURL:logs withIntermediateDirectories:YES attributes:nil error:&error]) finish(1, error.localizedDescription);
         NSURL *log = child(logs, @"wine.log");
+        // Keep one previous copy once the log grows large; BetterGI's own logs rotate daily.
+        NSNumber *size = [fs attributesOfItemAtPath:log.path error:nil][NSFileSize];
+        if (size.unsignedLongLongValue > 20ull << 20) {
+            NSURL *previous = child(logs, @"wine.1.log");
+            [fs removeItemAtURL:previous error:nil];
+            [fs moveItemAtURL:log toURL:previous error:nil];
+        }
         if (![fs fileExistsAtPath:log.path]) [fs createFileAtPath:log.path contents:nil attributes:nil];
         NSFileHandle *handle = [NSFileHandle fileHandleForWritingToURL:log error:&error];
         if (!handle) finish(1, error.localizedDescription);
@@ -186,6 +215,8 @@ static NSTask *launch(NSURL *root, NSURL *payload, NSString *exe, NSArray *args,
     }
     NSError *error = nil;
     if (bridge.count) {
+        NSTimeInterval startedAt = NSProcessInfo.processInfo.systemUptime;
+        if (!testing) betterGIStartedAt = startedAt;
         task.terminationHandler = ^(NSTask *task) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 int code = task.terminationStatus;
@@ -218,6 +249,26 @@ static NSTask *launch(NSURL *root, NSURL *payload, NSString *exe, NSArray *args,
                     && (!displayAvailable() || (displayRemovedAt && now - displayRemovedAt < 10))) {
                     fprintf(stderr, "BetterGI exited with status %d after the display went away; it reopens when a display is available.\n", code);
                     waitForDisplay();
+                    return;
+                }
+                // A crash soon after starting is usually Wine still settling after a display change: retry with a growing delay.
+                if (!testing && (task.terminationReason != NSTaskTerminationReasonExit || code)
+                    && now - startedAt < startupWindow && startupFailures < startupRetryLimit) {
+                    startupFailures++;
+                    if (args.count && !forwardedArguments.count) {
+                        forwardedArguments = args;
+                        forwardedSince = NSDate.timeIntervalSinceReferenceDate;
+                    }
+                    NSTimeInterval delay = MIN(10 * startupFailures, 60);
+                    fprintf(stderr, "%s BetterGI exited with status %d %.0f s after starting; reopening it in %.0f s (attempt %d of %d).\n",
+                            NSDate.date.description.UTF8String, code, now - startedAt, delay, startupFailures, startupRetryLimit);
+                    retryNotBefore = now + delay;
+                    paused = YES;
+                    betterGI = nil;
+                    idleSince = 0;
+                    pausedSince = now;
+                    showWaitingWindow(@"BetterGI will reopen automatically",
+                                      @"BetterGI closed while starting. It reopens in a few seconds. Close this window to quit BetterGI.");
                     return;
                 }
                 finish(code, code ? [NSString stringWithFormat:@"Wine exited with status %d. See ~/Library/Logs/BetterGI for YAAGL/wine.log and the BetterGI log folder.", code] : nil);
@@ -350,6 +401,11 @@ static void launchBetterGI(void) {
     gameSeenSince = 0;
     stepAsideSince = 0;
     closeWaitingWindow();
+    if (pendingForward.count) {
+        forwardedArguments = pendingForward;
+        forwardedSince = NSDate.timeIntervalSinceReferenceDate;
+        pendingForward = nil;
+    }
     NSArray *args = forwardedArguments.count ? forwardedArguments : @[];
     // A BetterGI that opens with the game already running runs the task now. Otherwise keep the arguments:
     // YAAGL makes this BetterGI step aside before it starts the game, and the BetterGI reopened afterwards needs them.
@@ -403,6 +459,21 @@ static void watchLauncher(void) {
         return;
     }
     BOOL waiting = yaaglWaitingForWine();
+    if (!paused && betterGI.running && now - betterGIStartedAt >= startupWindow) startupFailures = 0;
+    if (pendingForward && !paused && !waiting && !stepAsideSince && betterGI.running && CaptureServerHasControlClient()) {
+        // Hand the arguments to the running BetterGI over the control link. Starting another BetterGI.exe to
+        // forward them would create a Wine process that takes focus from the game.
+        NSData *json = [NSJSONSerialization dataWithJSONObject:pendingForward options:0 error:nil];
+        if (json && [json writeToURL:child(payloadRoot, @"yaagl-task.json") atomically:YES] && CaptureServerSendCommand('T')) {
+            // Without the game, YAAGL makes this BetterGI step aside when it launches it; pass them again to the
+            // BetterGI reopened afterwards, as for arguments given on the command line.
+            if (!gameWindowVisible()) {
+                forwardedArguments = pendingForward;
+                forwardedSince = NSDate.timeIntervalSinceReferenceDate;
+            }
+            pendingForward = nil;
+        }
+    }
     if (!paused) {
         if (!waiting || !betterGI.running) {
             stepAsideSince = 0;
@@ -430,6 +501,7 @@ static void watchLauncher(void) {
         idleSince = 0;
         return;
     }
+    if (now < retryNotBefore) return;
     if (!idleSince) idleSince = now;
     if (gameOpen()) {
         // Give the client a moment to finish creating its window before capture starts.
@@ -439,6 +511,16 @@ static void watchLauncher(void) {
     // After the game exits YAAGL restores its files and stops. While a game process is loading, keep waiting.
     if ((gameProcessRunning() && now - pausedSince < 180) || now - idleSince < 8) return;
     launchBetterGI();
+}
+
+// Another copy of the companion was opened with task arguments (for example by a scheduler running
+// open -n -a "BetterGI for YAAGL" --args --startGroups NAME). Run them in this BetterGI.
+static void receiveForwardedArguments(NSArray<NSString *> *args) {
+    fprintf(stderr, "%s Received task arguments from another copy of the companion.\n", NSDate.date.description.UTF8String);
+    // Sent to a running BetterGI once its control link is up (watchLauncher), or passed on the command line of the
+    // BetterGI that opens next (launchBetterGI, or the reopen after an update).
+    pendingForward = args;
+    if (payloadRoot) watchLauncher();
 }
 
 // Package update: download, unpack, keep the signature identity, replace program files, reopen.
@@ -509,6 +591,14 @@ static NSString *installUpdate(NSURL *archive, NSURL *staging) {
     [arguments addObjectsFromArray:@[[newPayload.path stringByAppendingString:@"/"], [payloadRoot.path stringByAppendingString:@"/"]]];
     output = runTool(@"/usr/bin/rsync", arguments, &status);
     if (status) return [@"Copying the new BetterGI files failed. " stringByAppendingString:output];
+    // Refresh the translations shipped in User/I18n without touching anything else in User.
+    NSURL *newTranslations = child(newPayload, @"User/I18n");
+    if ([fs fileExistsAtPath:newTranslations.path]) {
+        [fs createDirectoryAtURL:child(payloadRoot, @"User/I18n") withIntermediateDirectories:YES attributes:nil error:nil];
+        output = runTool(@"/usr/bin/rsync", @[@"-a", @"--ignore-times", [newTranslations.path stringByAppendingString:@"/"],
+                                              [child(payloadRoot, @"User/I18n").path stringByAppendingString:@"/"]], &status);
+        if (status) return [@"Copying the new translations failed. " stringByAppendingString:output];
+    }
 
     NSURL *app = NSBundle.mainBundle.bundleURL;
     NSURL *oldApp = child(staging, @"previous.app");
@@ -558,7 +648,13 @@ static void startUpdate(void) {
                 : ![NSFileManager.defaultManager moveItemAtURL:location toURL:archive error:&moveError] ? moveError.localizedDescription
                 : nil;
             if (!failure) {
-                dispatch_async(dispatch_get_main_queue(), ^{ showWaitingWindow(@"", @"Installing the new version…"); });
+                // Installing cannot be cancelled safely: keep the window open until it finishes.
+                dispatch_sync(dispatch_get_main_queue(), ^{
+                    showWaitingWindow(@"", @"Installing the new version… Please wait.");
+                    if (waitingCloseObserver) [NSNotificationCenter.defaultCenter removeObserver:waitingCloseObserver];
+                    waitingCloseObserver = nil;
+                    waitingWindow.styleMask &= ~NSWindowStyleMaskClosable;
+                });
                 failure = installUpdate(archive, staging);
             }
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -571,9 +667,12 @@ static void startUpdate(void) {
                 // Reopen from the new bundle once this process has exited, then remove the old copy.
                 NSTask *reopen = [NSTask new];
                 reopen.executableURL = [NSURL fileURLWithPath:@"/bin/sh"];
-                reopen.arguments = @[@"-c", @"while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; rm -rf \"$2\"; open \"$3\"", @"sh",
+                // Pass the YAAGL folder in use, so the reopened companion does not pick or ask for another one.
+                // Task arguments received during the update are passed to the reopened companion as well.
+                NSArray *carried = pendingForward.count ? pendingForward : forwardedArguments.count ? forwardedArguments : @[];
+                reopen.arguments = [@[@"-c", @"p=$1 s=$2 a=$3 d=$4; shift 4; while kill -0 \"$p\" 2>/dev/null; do sleep 0.2; done; rm -rf \"$s\"; open \"$a\" --args --yaagl-data \"$d\" \"$@\"", @"sh",
                                      @(NSProcessInfo.processInfo.processIdentifier).stringValue, staging.path,
-                                     NSBundle.mainBundle.bundleURL.path];
+                                     NSBundle.mainBundle.bundleURL.path, yaaglRoot.path] arrayByAddingObjectsFromArray:carried];
                 [reopen launchAndReturnError:nil];
                 exit(0);
             });
@@ -624,6 +723,64 @@ static void attachFixture(NSURL *root, NSURL *payload, int attempts) {
     }];
 }
 
+// Listen for task arguments from other copies as soon as this copy holds the lock, and confirm each delivery.
+static void listenForForwardedArguments(void) {
+    forwardObserver = [NSDistributedNotificationCenter.defaultCenter addObserverForName:forwardNotification object:nil
+        queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification) {
+            NSArray *args = notification.userInfo[@"arguments"];
+            NSString *token = notification.userInfo[@"token"];
+            if (![args isKindOfClass:NSArray.class] || !args.count || args.count > 64 || ![token isKindOfClass:NSString.class]) return;
+            for (id arg in args) if (![arg isKindOfClass:NSString.class]) return;
+            [NSDistributedNotificationCenter.defaultCenter postNotificationName:forwardAckNotification object:nil
+                userInfo:@{@"token": token} deliverImmediately:YES];
+            receiveForwardedArguments(args);
+        }];
+}
+
+static BOOL tryInstanceLock(int fd) {
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0) return NO;
+    instanceLock = fd;
+    listenForForwardedArguments();
+    return YES;
+}
+
+// Returns YES when this copy should run. Otherwise the running copy has received the task arguments (or been
+// brought forward), and this copy exits.
+static BOOL acquireInstanceLock(void) {
+    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"org.bettergi.yaagl.companion.lock"];
+    int fd = open(path.fileSystemRepresentation, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (fd < 0) return YES;
+    if (tryInstanceLock(fd)) return YES;
+    if (!forwardedArguments.count) {
+        for (NSRunningApplication *app in [NSRunningApplication runningApplicationsWithBundleIdentifier:NSBundle.mainBundle.bundleIdentifier ?: @""])
+            if (app.processIdentifier != getpid() && !app.terminated) [app activateWithOptions:0];
+        close(fd);
+        return NO;
+    }
+    // Hand the arguments over and wait for the running copy to confirm. If it is quitting, it releases the lock
+    // and this copy takes over with its own arguments.
+    NSString *token = NSUUID.UUID.UUIDString;
+    __block BOOL received = NO;
+    id ack = [NSDistributedNotificationCenter.defaultCenter addObserverForName:forwardAckNotification object:nil
+        queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification) {
+            if ([notification.userInfo[@"token"] isEqual:token]) received = YES;
+        }];
+    BOOL acquired = NO;
+    for (int i = 0; i < 60 && !received && !acquired; i++) {
+        if (i % 10 == 0)
+            [NSDistributedNotificationCenter.defaultCenter postNotificationName:forwardNotification object:nil
+                userInfo:@{@"arguments": forwardedArguments, @"token": token} deliverImmediately:YES];
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.5]];
+        if (!received) acquired = tryInstanceLock(fd);
+    }
+    [NSDistributedNotificationCenter.defaultCenter removeObserver:ack];
+    // The other copy quit before taking the arguments; this one runs them.
+    if (acquired) return YES;
+    close(fd);
+    if (!received) fprintf(stderr, "The running BetterGI for YAAGL did not respond; the task arguments were not delivered.\n");
+    return NO;
+}
+
 typedef enum { InvalidArguments, LaunchBetterGI, TestWindow, TestDirect3D, TestPixels } HostAction;
 
 static HostAction parseArguments(int argc, const char *argv[]) {
@@ -659,6 +816,8 @@ int main(int argc, const char *argv[]) {
             return ok ? 0 : 1;
         }
         testing = action == TestWindow || action == TestDirect3D;
+        // Only one companion runs. A second copy (open -n) passes its task arguments to the first and exits.
+        if (!testing && !acquireInstanceLock()) return 0;
         if (!testing) redirectHostLog();
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
